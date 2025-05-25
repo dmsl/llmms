@@ -1,0 +1,8 @@
+/home/user/flask_app_modules/app/static/browser_rag/target/release/deps/libwasm_bindgen_macro_support-81650e79647f404b.rmeta: /home/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wasm-bindgen-macro-support-0.2.100/src/lib.rs /home/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wasm-bindgen-macro-support-0.2.100/src/parser.rs
+
+/home/user/flask_app_modules/app/static/browser_rag/target/release/deps/libwasm_bindgen_macro_support-81650e79647f404b.rlib: /home/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wasm-bindgen-macro-support-0.2.100/src/lib.rs /home/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wasm-bindgen-macro-support-0.2.100/src/parser.rs
+
+/home/user/flask_app_modules/app/static/browser_rag/target/release/deps/wasm_bindgen_macro_support-81650e79647f404b.d: /home/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wasm-bindgen-macro-support-0.2.100/src/lib.rs /home/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wasm-bindgen-macro-support-0.2.100/src/parser.rs
+
+/home/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wasm-bindgen-macro-support-0.2.100/src/lib.rs:
+/home/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wasm-bindgen-macro-support-0.2.100/src/parser.rs:
