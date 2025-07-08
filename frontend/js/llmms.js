@@ -1,3 +1,7 @@
+let sessionName = null;
+let selectedModel = localStorage.getItem('selectedModel') || 'null';
+const CHAT_PREFIX = 'chat_'; // Prefix for identifying chat sessions in localStorage
+// Define the base URL for the API by decoding a Base64 string
 // Track active streaming state
 let isStreaming = false;
 // Initialize tooltips if Bootstrap is available
@@ -639,14 +643,29 @@ function finalizeStreamingMessage(elements, text, modelInfo = null) {
 }
 
 function markdownToHtml(markdown) {
-    // Use marked library if available, otherwise basic formatting
-    if (window.marked) {
-        return marked.parse(markdown);
-    } else {
-        // Basic formatting - replace new lines with breaks
-        return markdown.replace(/\n/g, '<br>');
+  // Guard against null/undefined or non-string inputs
+  if (typeof markdown !== 'string') {
+    return '';
+  }
+
+  // If marked is available, try to parse
+  if (window.marked && typeof marked.parse === 'function') {
+    try {
+      return marked.parse(markdown);
+    } catch (e) {
+      console.warn('marked.parse failed, falling back to simple newline replacement:', e);
+      // fall through to the basic formatter
     }
+  }
+
+  // Basic fallback: escape HTML then convert newlines to <br>
+  const escaped = markdown
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+  return escaped.replace(/\n/g, '<br>');
 }
+
 
 function scrollToBottom() {
     chatHistory.scrollTop = chatHistory.scrollHeight;
@@ -1343,637 +1362,7 @@ document.getElementById('saveAdvancedSettings')?.addEventListener('click', funct
     console.log(`Advanced LLM-MS settings applied successfully\nAlgorithm: ${algorithmIndicator}`);
 });
 //get the venet listener for the send button
-async function sendMessage() {
-    console.log("sendMessage: Starting submission process...");
-    // Ensure a session exists.
-    if (!sessionName) {
-        console.log("submitRequest: No session found. Creating a new session.");
-        createNewSession();
-    }
-    // Retrieve user input and clear the textbox.
-    const inputEl = document.getElementById('user-input');
-    const input = inputEl.value.trim();
-    inputEl.value = '';
-    if (!input) return;
-    console.log("submitRequest: User input received:", input);
-    // Update chat history and UI.
-    const userMessage = { role: 'user', content: input };
-    chatHistory.push(userMessage);
-    chatmodelhistory.push('user');
-    appendUserMessage(input);
-    setTimeout(() => saveChatMemory(), 0);
-    const sessionData = JSON.parse(localStorage.getItem(CHAT_PREFIX + sessionName)) || {};
-    const hiddenHistory = sessionData.hiddenHistory || [];
-    const messagesFromLastSummarized = chatHistory.slice(lastSummarizedIndex);
-    const modelContextLimits = JSON.parse(localStorage.getItem('modelContextLimits') || '{}');
-    let maxContextTokens = modelContextLimits[selectedModel] || 2048;
-    // Calculate total tokens in the message history.
-    const countTokens = text => text ? text.split(/\s+/).length : 0;
-    const totalTokens = messagesFromLastSummarized.reduce((count, message) => {
-        return count + countTokens(message?.content);
-    }, 0) + (Array.isArray(hiddenHistory) ? hiddenHistory.reduce((count, message) => {
-        return count + countTokens(message?.content);
-    }, 0) : 0);
-    console.log("submitRequest: Total tokens calculated:", totalTokens);
-    // Manage history if needed (do not wait for completion).
-    let historyPromise;
-    if (totalTokens > maxContextTokens) {
-        console.log("submitRequest: Total tokens exceed limit. Managing chat history...");
-        historyPromise = manageChatHistory();
-    }
-    const hiddenHistoryMessage = (sessionData.hiddenHistory && Object.keys(sessionData.hiddenHistory).length > 0)
-        ? sessionData.hiddenHistory
-        : null;
-    // Build the chat container UI for streaming the response.
-    const chatContainer = document.getElementById('chat-history');
-    // const messageDiv = document.createElement('div');
-    // messageDiv.className = 'w-full';
-    // const bubbleDiv = document.createElement('div');
-    // bubbleDiv.className = "flex flex-col items-start text-left " + (innerWidth < 380 ? "p-1" : "p-2");
-    // bubbleDiv.style.backgroundColor = "transparent";
-    // const headerDiv = document.createElement('div');
-    // headerDiv.style.display = 'inline-flex';
-    // headerDiv.style.alignItems = 'center';
-    // const modelIcon = document.createElement('img');
-    // modelIcon.src = getModelIcon(selectedModel);
-    // modelIcon.alt = selectedModel + ' icon';
-    // modelIcon.style.width = '1.5rem';
-    // modelIcon.style.height = '1.5rem';
-    // modelIcon.style.marginRight = '0.5rem';
-    // const modelNameElement = document.createElement('strong');
-    // modelNameElement.textContent = toPascalCase(selectedModel);
-    // headerDiv.appendChild(modelIcon);
-    // headerDiv.appendChild(modelNameElement);
-    // const contentContainer = document.createElement('div');
-    // contentContainer.style.paddingLeft = '2em';
-    // contentContainer.className = 'streaming-content';
-    // bubbleDiv.appendChild(headerDiv);
-    // bubbleDiv.appendChild(contentContainer);
-    // messageDiv.appendChild(bubbleDiv);
-    // chatContainer.appendChild(messageDiv);
 
-    let responseText = "";
-    // create a signal to abort the request if needed
-    const controller = new AbortController();
-    const signal = controller.signal;
-    // Start streaming indicator
-    isStreaming = true;
-
-    const streamingElements = createStreamingMessage();
-    chatContainer.appendChild(streamingElements.container);
-    activeMessageElements = streamingElements;
-
-    try {
-        // Use the LLM-MS API endpoint
-        const algorithmType = currentModel === 'LLM-MS-OUA' ? 'stepwise' : 'mab';
-        const apiEndpoint = '/api/send_message_llmms';
-        // Create a config object with only the parameters needed for the selected algorithm
-        const configToSend = {
-            ALGORITHM_TYPE: llmMsConfig.ALGORITHM_TYPE
-        };
-        // Add the appropriate parameters based on algorithm type
-        if (algorithmType === 'stepwise') {
-            // OUA parameters
-            configToSend.START_TOKENS = llmMsConfig.START_TOKENS || 1024;
-            configToSend.MAX_ROUNDS = llmMsConfig.MAX_ROUNDS || 10;
-            configToSend.MAX_TOKENS = llmMsConfig.MAX_TOKENS || 1024;
-            configToSend.ALPHA = llmMsConfig.ALPHA || 0.7;
-            configToSend.BETA = llmMsConfig.BETA || 0.3;
-            configToSend.DYNAMIC_MARGIN_COEFF = llmMsConfig.DYNAMIC_MARGIN_COEFF || 0.5;
-            configToSend.EMBEDDING_MODEL = llmMsConfig.EMBEDDING_MODEL || 'nomic-embed-text';
-            configToSend.MODELS = llmMsConfig.MODELS || [];
-        } else {
-            // MAB parameters
-            configToSend.MAX_ROUNDS = llmMsConfig.MAX_ROUNDS || 50;
-            configToSend.MAX_TOKENS = llmMsConfig.MAX_TOKENS || 1024;
-            configToSend.XPLORE_COEFF = llmMsConfig.XPLORE_COEFF || 0.3;
-            configToSend.EMBEDDING_MODEL = llmMsConfig.EMBEDDING_MODEL || 'nomic-embed-text';
-            configToSend.MODELS = llmMsConfig.MODELS || [];
-        }
-        console.log("submitRequest: Sending request to API endpoint:", apiEndpoint);
-        console.log("submitRequest: Request body:", {
-            messages: hiddenHistoryMessage ? [hiddenHistoryMessage, ...messagesFromLastSummarized] : messagesFromLastSummarized,
-            algorithm_type: algorithmType,
-            config: configToSend,
-            system_prompt: "You are a helpful assistant."
-        });
-        // Prepare request body
-        const requestBody = {
-            messages: hiddenHistoryMessage ? [hiddenHistoryMessage, ...messagesFromLastSummarized] : messagesFromLastSummarized,
-            algorithm_type: algorithmType,
-            config: configToSend,
-            system_prompt: "You are a helpful assistant."
-        };
-        const response = await fetch(apiEndpoint, {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-            },
-            body: JSON.stringify(requestBody),
-            signal: signal
-        });
-        if (!response.ok) {
-            throw new Error(`HTTP error! status: ${response.status}`);
-        }
-        // Ensure response.body is readable
-        if (!response.body) {
-            throw new Error('ReadableStream not supported in this browser.');
-        }
-        const reader = response.body.getReader();
-        const decoder = new TextDecoder("utf-8");
-        let buffer = '';
-        let finalOutput = '';
-        let finalModelInfo = { model: currentModel, tokens: 0 };
-        // Track chunks for debugging if needed
-        let chunkCount = 0;
-        let lastProcessedLength = 0;
-        try {
-            while (true) {
-                const { done, value } = await reader.read();
-                if (done) break;
-                chunkCount++;
-                const chunk = decoder.decode(value, { stream: true });
-                buffer += chunk;
-                // Log chunks for debugging (truncated to avoid console spam)
-                console.debug(`Chunk ${chunkCount} received, size: ${chunk.length} bytes`);
-                if (buffer.length > lastProcessedLength + 1000) {
-                    console.debug(`Buffer getting large: ${buffer.length} bytes`);
-                }
-                // Extract complete JSON objects
-                let jsonObjects = extractJsonObjects(buffer);
-                buffer = jsonObjects.remainder;
-                lastProcessedLength = buffer.length;
-                // Process each complete JSON object
-                for (const jsonStr of jsonObjects.objects) {
-                    try {
-                        const data = JSON.parse(jsonStr);
-                        // Add debug info about received data
-                        console.debug(`Processing ${data.status} update from ${algorithmType}`);
-
-                        // Initialize model card for all models as soon as we know them
-                        if (data.models && Array.isArray(data.models) && data.status === 'initialized') {
-                            data.models.forEach(model => {
-                                // Create a placeholder card for each model to ensure they exist
-                                updateModelResponse(streamingElements, model, '', false, false);
-                            });
-                        }
-
-                        // Enhanced metrics extraction
-                        const extractAndUpdateMetrics = (data) => {
-                            let metricsData = data.metrics || {};
-                            // Add core metrics
-                            if (data.round) metricsData.current_round = data.round;
-                            if (data.cumulative_tokens) metricsData.cumulative_tokens = data.cumulative_tokens;
-                            if (data.max_rounds) metricsData.max_rounds = data.max_rounds;
-
-                            // Track model errors
-                            if (!metricsData.model_errors) metricsData.model_errors = {};
-                            if (data.status === 'model_error' && data.model && data.error) {
-                                metricsData.model_errors[data.model] = data.error;
-                            }
-
-                            // Track model scores
-                            if (data.status === 'model_scored' && data.model) {
-                                if (!metricsData.model_scored_data) metricsData.model_scored_data = {};
-                                metricsData.model_scored_data[data.model] = {
-                                    score: data.score,
-                                    q_similarity: data.q_similarity,
-                                    inter_similarity: data.inter_similarity
-                                };
-
-                                // Update the model card with this specific model's metrics
-                                const modelMetrics = {
-                                    score: data.score,
-                                    q_similarity: data.q_similarity,
-                                    inter_similarity: data.inter_similarity
-                                };
-                                updateModelResponse(
-                                    streamingElements,
-                                    data.model,
-                                    data.partial_output || '',
-                                    data.is_best_model || false,
-                                    false, // isError
-                                    modelMetrics
-                                );
-                            }
-
-                            // Extract tokens per model if available
-                            if (!metricsData.tokens_per_model) metricsData.tokens_per_model = {};
-                            if (data.model && data.tokens) {
-                                metricsData.tokens_per_model[data.model] = data.tokens;
-                            }
-
-                            // Extract metrics from all_models if present (stepwise)
-                            if (data.all_models) {
-                                const modelScores = {};
-                                for (const [model, stats] of Object.entries(data.all_models)) {
-                                    if (stats.score !== undefined) {
-                                        modelScores[model] = stats.score;
-
-                                        // Update specific model card
-                                        updateModelResponse(
-                                            streamingElements,
-                                            model,
-                                            null, // Don't update text
-                                            model === data.best_model,
-                                            false, // isError
-                                            { score: stats.score }
-                                        );
-                                    }
-                                }
-                                metricsData.similarity_scores = modelScores;
-                            }
-
-                            // Extract metrics from model_stats if present (MAB)
-                            if (data.model_stats) {
-                                const modelRewards = {};
-                                for (const [model, stats] of Object.entries(data.model_stats)) {
-                                    if (stats.reward !== undefined) {
-                                        modelRewards[model] = stats.reward;
-
-                                        // Update specific model card
-                                        updateModelResponse(
-                                            streamingElements,
-                                            model,
-                                            null, // Don't update text
-                                            model === data.chosen_model,
-                                            false, // isError
-                                            { reward: stats.reward }
-                                        );
-                                    }
-                                }
-                                metricsData.rewards = modelRewards;
-                            }
-                        };
-
-                        // Check for metrics and extract them
-                        if (data.metrics) {
-                            console.debug('Metrics received:', data.metrics);
-                            extractAndUpdateMetrics(data);
-                        } else {
-                            extractAndUpdateMetrics(data);
-                        }
-
-                        // Handle errors and individual model progress
-                        if (data.status === 'model_error') {
-                            console.warn(`Model error: ${data.model} - ${data.error}`);
-                            // Update model card with error state, but don't clear its content
-                            const modelCard = streamingElements.container.querySelector(`.model-card[data-model="${data.model}"]`);
-                            const existingContent = modelCard ? modelCard.querySelector('.model-card-content').innerHTML : '';
-
-                            updateModelResponse(
-                                streamingElements,
-                                data.model,
-                                `**Error:** ${data.error}`,
-                                false,
-                                true // isError
-                            );
-                        }
-
-                        if (algorithmType === 'mab') {
-                            // Handle MAB-specific streaming updates
-                            switch (data.status) {
-                                case 'initialized':
-                                    console.log("MAB initialized with models:", data.models);
-                                    updateStreamingMessage(streamingElements, 'Initializing Multi-Armed Bandit approach...');
-                                    break;
-                                case 'initial_pull':
-                                case 'model_finished':
-                                case 'round_update':
-                                    updateStreamingMessage(streamingElements,
-                                        data.partial_output || 'Processing...',
-                                        { model: `LLM-MS MAB (${data.model || data.chosen_model})`, tokens: data.total_tokens || data.tokens || 0 }
-                                    );
-                                    if (data.progress) {
-                                        updateStreamingProgress(streamingElements, parseInt(data.progress), data.models_state);
-                                    }
-                                    if (data.models_outputs) {
-                                        for (const [model, output] of Object.entries(data.models_outputs)) {
-                                            if (output) {
-                                                const isActive = (data.chosen_model && model === data.chosen_model) ||
-                                                    (data.model && model === data.model);
-                                                updateModelResponse(streamingElements, model, output, isActive);
-                                            }
-                                        }
-                                    }
-                                    // Extract MAB-specific metrics
-                                    extractAndUpdateMetrics(data);
-                                    break;
-                                case 'early_stopping':
-                                    updateStreamingMessage(streamingElements,
-                                        'Early stopping triggered. Completing with best model...',
-                                        { model: `LLM-MS MAB(${data.best_model})`, tokens: data.tokens || 0 }
-                                    );
-                                    if (data.best_model) {
-                                        updateModelResponse(streamingElements, data.best_model, data.partial_output || '', true);
-                                    }
-                                    break;
-                                case 'completing_best':
-                                    updateStreamingMessage(streamingElements,
-                                        data.partial_output || 'Completing...',
-                                        { model: `LLM-MS MAB(${data.model})`, tokens: data.tokens || 0 }
-                                    );
-                                    if (data.model && data.partial_output) {
-                                        updateModelResponse(streamingElements, data.model, data.partial_output, true);
-                                    }
-                                    break;
-                                case 'final_result':
-                                    updateStreamingMessage(streamingElements,
-                                        data.output || 'No output provided.',
-                                        { model: `LLM-MS MAB(${data.model})`, tokens: data.tokens || 0 }
-                                    );
-                                    if (data.model) {
-                                        updateModelResponse(streamingElements, data.model, data.output || '', true);
-                                    }
-                                    break;
-                                case 'error':
-                                    updateStreamingMessage(streamingElements, `Error: ${data.error || 'Unknown error'}`);
-                                    break;
-                            }
-                        } else {
-                            // Handle OUA/Stepwise-specific streaming updates
-                            switch (data.status) {
-                                case 'initialized':
-                                    updateStreamingMessage(streamingElements, 'Initializing OUA Allocation...');
-                                    // Extract configuration info
-                                    if (data.models) {
-                                        streamingElements.container.setAttribute('data-models', data.models.join(','));
-                                    }
-                                    if (data.config) {
-                                        const configStr = `Using ${data.config.models?.length || 0} models with α=${data.config.alpha}, β=${data.config.beta}`;
-                                        updateStreamingMessage(streamingElements, configStr);
-                                    }
-                                    extractAndUpdateMetrics(data);
-                                    break;
-                                case 'round_start':
-
-                                    extractAndUpdateMetrics(data);
-                                    break;
-                                case 'model_progress':
-                                    // Only update streaming message for best model
-                                    if (data.is_best_model) {
-                                        updateStreamingMessage(streamingElements,
-                                            data.partial_output || 'Processing...',
-                                            { model: `LLM-MS OUA(${data.model})`, tokens: data.tokens || 0 }
-                                        );
-                                    }
-
-                                    // Always update individual model responses
-                                    if (data.model && data.partial_output) {
-                                        const isBest = data.is_best_model || false;
-                                        // Remove <think> tags if present before displaying
-                                        let cleanOutput = data.partial_output.replace(/<think>.*?<\/think>/g, '');
-                                        updateModelResponse(streamingElements,
-                                            data.model,
-                                            cleanOutput,
-                                            isBest,
-                                            false, // isError
-                                            { tokens: data.tokens }
-                                        );
-                                    }
-
-                                    // Extract stepwise-specific metrics
-                                    extractAndUpdateMetrics(data);
-                                    break;
-                                case 'model_scored':
-                                    // Update metrics with scoring information
-                                    extractAndUpdateMetrics(data);
-                                    break;
-                                case 'round_summary':
-                                    const progress = (data.round / llmMsConfig.MAX_ROUNDS) * 100;
-                                    updateStreamingProgress(streamingElements, progress, data.all_models);
-                                    if (data.model_outputs) {
-                                        for (const [model, output] of Object.entries(data.model_outputs)) {
-                                            const isBest = model === data.best_model;
-                                            // Clean output before displaying
-                                            let cleanOutput = output.replace(/<think>.*?<\/think>/g, '');
-                                            updateModelResponse(streamingElements, model, cleanOutput, isBest);
-                                        }
-                                    }
-                                    // Extract round metrics
-                                    extractAndUpdateMetrics(data);
-                                    break;
-                                case 'early_stopping':
-                                    updateStreamingMessage(streamingElements,
-                                        data.output || `Early stopping triggered at round ${data.round || '?'}.`,
-                                        { model: `LLM-MS OUA(${data.best_model})`, tokens: data.tokens || 0 }
-                                    );
-                                    if (data.best_model) {
-                                        updateModelResponse(streamingElements, data.best_model, data.output || '', true);
-                                    }
-                                    extractAndUpdateMetrics(data);
-                                    break;
-                                case 'final_result':
-                                    updateStreamingMessage(streamingElements,
-                                        data.output || 'No output provided.',
-                                        { model: `LLM-MS OUA(${data.model})`, tokens: data.tokens || 0 }
-                                    );
-                                    if (data.model) {
-                                        updateModelResponse(streamingElements, data.model, data.output || '', true);
-                                    }
-                                    extractAndUpdateMetrics(data);
-                                    break;
-                                case 'error':
-                                    updateStreamingMessage(streamingElements, `Error: ${data.error || 'Unknown error'}`);
-                                    break;
-                            }
-                        }
-
-                        // Store final output when complete
-                        if (data.done) {
-                            finalOutput = data.output || data.partial_output || '';
-                            finalModelInfo = {
-                                model: data.model || currentModel,
-                                tokens: data.tokens || 0
-                            };
-
-                            // Final metrics display
-                            if (data.final_metrics) {
-                                updateModelCardMetrics(streamingElements.container.querySelector(`.model-card[data-model="${data.model}"]`), data.final_metrics);
-                            }
-                        }
-                    } catch (e) {
-                        console.error("Error parsing JSON:", e, "Raw JSON:", jsonStr);
-                    }
-                }
-            }
-
-            // Process any remaining data in the buffer
-            if (buffer.trim()) {
-                try {
-                    let remainingData = null;
-                    try {
-                        remainingData = JSON.parse(buffer);
-                    } catch (e) {
-                        try {
-                            remainingData = JSON.parse(buffer + '}');
-                        } catch (innerE) {
-                            console.log("Could not parse remaining buffer:", buffer);
-                        }
-                    }
-                    if (remainingData) {
-                        if (algorithmType === 'mab') {
-                            switch (remainingData.status) {
-                                case 'initialized':
-                                    updateStreamingMessage(streamingElements, 'Initializing Multi-Armed Bandit approach...');
-                                    break;
-                                case 'round_update':
-                                    updateStreamingMessage(streamingElements,
-                                        remainingData.partial_output || 'Processing...',
-                                        { model: `LLM-MS MAB (${remainingData.chosen_model})`, tokens: remainingData.total_tokens }
-                                    );
-                                    if (remainingData.progress) {
-                                        updateStreamingProgress(streamingElements, parseInt(remainingData.progress), remainingData.models_state);
-                                    }
-                                    if (remainingData.models_outputs) {
-                                        for (const [model, output] of Object.entries(remainingData.models_outputs)) {
-                                            if (output) {
-                                                const isActive = model === remainingData.chosen_model;
-                                                updateModelResponse(streamingElements, model, output, isActive);
-                                            }
-                                        }
-                                    }
-                                    break;
-                                case 'early_stopping':
-                                    updateStreamingMessage(streamingElements,
-                                        'Early stopping triggered. Completing with best model...',
-                                        { model: `LLM-MS MAB(${remainingData.best_model})`, tokens: remainingData.tokens || 0 }
-                                    );
-                                    if (remainingData.best_model) {
-                                        updateModelResponse(streamingElements, remainingData.best_model, remainingData.partial_output || '', true);
-                                    }
-                                    break;
-                                case 'completing_best':
-                                    updateStreamingMessage(streamingElements,
-                                        remainingData.partial_output || 'Completing...',
-                                        { model: `LLM-MS MAB(${remainingData.model})`, tokens: remainingData.tokens || 0 }
-                                    );
-                                    if (remainingData.model && remainingData.partial_output) {
-                                        updateModelResponse(streamingElements, remainingData.model, remainingData.partial_output, true);
-                                    }
-                                    break;
-                                case 'final_result':
-                                    updateStreamingMessage(streamingElements,
-                                        remainingData.output || 'No output provided.',
-                                        { model: `LLM-MS MAB(${remainingData.model})`, tokens: remainingData.tokens || 0 }
-                                    );
-                                    if (remainingData.model) {
-                                        updateModelResponse(streamingElements, remainingData.model, remainingData.output || '', true);
-                                    }
-                                    break;
-                                case 'error':
-                                    updateStreamingMessage(streamingElements, `Error: ${remainingData.error || 'Unknown error'}`);
-                                    break;
-                            }
-                        } else {
-                            switch (remainingData.status) {
-                                case 'initialized':
-                                    updateStreamingMessage(streamingElements, 'Initializing Stepwise Token Allocation...');
-                                    break;
-                                case 'round_start':
-
-                                    break;
-                                case 'model_progress':
-                                    updateStreamingMessage(streamingElements,
-                                        remainingData.partial_output || 'Processing...',
-                                        { model: `LLM-MS OUA(${remainingData.model})`, tokens: remainingData.tokens || 0 }
-                                    );
-                                    if (remainingData.model && remainingData.partial_output) {
-                                        const isBest = remainingData.is_best_model || false;
-                                        updateModelResponse(streamingElements, remainingData.model, remainingData.partial_output, isBest);
-                                    }
-                                    break;
-                                case 'round_summary':
-                                    const progress = (remainingData.round / llmMsConfig.MAX_ROUNDS) * 100;
-                                    updateStreamingProgress(streamingElements, progress, remainingData.all_models);
-                                    if (remainingData.model_outputs) {
-                                        for (const [model, output] of Object.entries(remainingData.model_outputs)) {
-                                            const isBest = model === remainingData.best_model;
-                                            updateModelResponse(streamingElements, model, output, isBest);
-                                        }
-                                    }
-                                    break;
-                                case 'early_stopping':
-                                    updateStreamingMessage(streamingElements,
-                                        remainingData.output || 'Early stopping triggered.',
-                                        { model: `LLM-MS OUA(${remainingData.best_model})`, tokens: remainingData.tokens || 0 }
-                                    );
-                                    if (remainingData.best_model) {
-                                        updateModelResponse(streamingElements, remainingData.best_model, remainingData.output || '', true);
-                                    }
-                                    break;
-                                case 'final_result':
-                                    updateStreamingMessage(streamingElements,
-                                        remainingData.output || 'No output provided.',
-                                        { model: `LLM-MS OUA(${remainingData.model})`, tokens: remainingData.tokens || 0 }
-                                    );
-                                    if (remainingData.model) {
-                                        updateModelResponse(streamingElements, remainingData.model, remainingData.output || '', true);
-                                    }
-                                    break;
-                                case 'error':
-                                    updateStreamingMessage(streamingElements, `Error: ${remainingData.error || 'Unknown error'}`);
-                                    break;
-                            }
-                        }
-                        if (remainingData.done) {
-                            finalOutput = remainingData.output || remainingData.partial_output || finalOutput;
-                            finalModelInfo = {
-                                model: remainingData.model || finalModelInfo.model,
-                                tokens: remainingData.tokens || finalModelInfo.tokens
-                            };
-                        }
-                    }
-                } catch (e) {
-                    console.log("Ignoring error in final buffer processing:", e);
-                }
-            }
-        } catch (error) {
-            if (error.name === 'AbortError') {
-                console.log('Stream reading was aborted');
-            } else {
-                console.error('Error reading stream:', error);
-                throw error;
-            }
-        }
-        // Finalize the message with the complete response
-        finalizeStreamingMessage(streamingElements, finalOutput, finalModelInfo);
-        // Update chat session storage
-        console.log("submitRequest: Appending assistant response to history.");
-        const assistantMessage = { role: 'assistant', content: finalOutput };
-        chatHistory.push(assistantMessage);
-        chatmodelhistory.push(finalModelInfo.model);
-        saveChatMemory();
-        selectedFile = null;
-        const fileInfoContainer = document.getElementById('file-info-container');
-        if (fileInfoContainer) { fileInfoContainer.classList.add('d-none'); }
-
-    } catch (error) {
-        if (error.name === 'AbortError') {
-            console.log('Request was aborted');
-        } else {
-            console.error('Error:', error);
-            updateStreamingMessage(streamingElements, 'Error: ' + error.message);
-            finalizeStreamingMessage(streamingElements, 'Error: ' + error.message, { model: 'Error', tokens: 0 });
-        }
-    } finally {
-
-
-        isStreaming = false;
-        activeController = null;
-    }
-}
-//belpw jere is script.js so we can use it in the new chat
-const CHAT_PREFIX = 'chat_'; // Prefix for identifying chat sessions in localStorage
-let chatHistory = [];
-let selectedModel = localStorage.getItem('selectedModel') || 'null';
-let sessionName = null;
-let lastSummarizedIndex = 0; // Initialize the last summarized index
-let chatmodelhistory = []; //who is the user and who is the assistant
-// get dimensions of the window
-let windowWidth = window.innerWidth;
-let windowHeight = window.innerHeight;
-// add listener to the window for resizing
 window.addEventListener('resize', () => {
     // get the new dimensions
     windowWidth = window.innerWidth;
@@ -2260,7 +1649,7 @@ function loadChatMemory(session) {
 async function manageChatHistory() {
     const selectedModel = localStorage.getItem('selectedModel');
     const modelContextLimits = JSON.parse(localStorage.getItem('modelContextLimits') || '{}');
-    let maxContextTokens = modelContextLimits[selectedModel] || 2048;  // Default to 2048 if not found
+    let maxContextTokens = modelContextLimits[selectedModel] || 6000;  // Default to 6000 if not found
     const sessionData = JSON.parse(localStorage.getItem(CHAT_PREFIX + sessionName)) || {};
     const hiddenHistory = sessionData.hiddenHistory || [];
     const messagesFromLastSummarized = chatHistory.slice(lastSummarizedIndex);
@@ -2773,7 +2162,7 @@ async function submitRequest() {
     const hiddenHistory = sessionData.hiddenHistory || [];
     const messagesFromLastSummarized = chatHistory.slice(lastSummarizedIndex);
     const modelContextLimits = JSON.parse(localStorage.getItem('modelContextLimits') || '{}');
-    let maxContextTokens = modelContextLimits[selectedModel] || 2048;
+    let maxContextTokens = modelContextLimits[selectedModel] || 6000;
     // Calculate total tokens in the message history.
     const countTokens = text => text ? text.split(/\s+/).length : 0;
     const totalTokens = messagesFromLastSummarized.reduce((count, message) => {
@@ -3207,4 +2596,267 @@ function updateMetricsDisplay(elements, metrics) {
 
     metricsHtml += '</div>';
     elements.metricsContent.innerHTML = metricsHtml;
+}
+async function sendMessage() {
+    console.log("sendMessage: Starting submission process...");
+    // Ensure a session exists.
+    if (!sessionName) {
+        console.log("submitRequest: No session found. Creating a new session.");
+        createNewSession();
+    }
+    // Retrieve user input and clear the textbox.
+    const inputEl = document.getElementById('user-input');
+    const input = inputEl.value.trim();
+    inputEl.value = '';
+    if (!input) return;
+    console.log("submitRequest: User input received:", input);
+    // Update chat history and UI.
+    const userMessage = { role: 'user', content: input };
+    chatHistory.push(userMessage);
+    chatmodelhistory.push('user');
+    appendUserMessage(input);
+    setTimeout(() => saveChatMemory(), 0);
+    const sessionData = JSON.parse(localStorage.getItem(CHAT_PREFIX + sessionName)) || {};
+    const hiddenHistory = sessionData.hiddenHistory || [];
+    const messagesFromLastSummarized = chatHistory.slice(lastSummarizedIndex);
+    const modelContextLimits = JSON.parse(localStorage.getItem('modelContextLimits') || '{}');
+    let maxContextTokens = modelContextLimits[selectedModel] || 6000;
+    // Calculate total tokens in the message history.
+    const countTokens = text => text ? text.split(/\s+/).length : 0;
+    const totalTokens = messagesFromLastSummarized.reduce((count, message) => {
+        return count + countTokens(message?.content);
+    }, 0) + (Array.isArray(hiddenHistory) ? hiddenHistory.reduce((count, message) => {
+        return count + countTokens(message?.content);
+    }, 0) : 0);
+    console.log("submitRequest: Total tokens calculated:", totalTokens);
+    // Manage history if needed (do not wait for completion).
+    let historyPromise;
+    if (totalTokens > maxContextTokens) {
+        console.log("submitRequest: Total tokens exceed limit. Managing chat history...");
+        historyPromise = manageChatHistory();
+    }
+    const hiddenHistoryMessage = (sessionData.hiddenHistory && Object.keys(sessionData.hiddenHistory).length > 0)
+        ? sessionData.hiddenHistory
+        : null;
+    // Build the chat container UI for streaming the response.
+    const chatContainer = document.getElementById('chat-history');
+    //const csrfToken = document.querySelector('meta[name="csrf-token"]').content;
+    let responseText = "";
+    // create a signal to abort the request if needed
+    const controller = new AbortController();
+    const signal = controller.signal;
+    // Start streaming indicator
+    isStreaming = true;
+
+    const streamingElements = createStreamingMessage();
+    chatContainer.appendChild(streamingElements.container);
+    activeMessageElements = streamingElements;
+
+    try {
+        // Use the LLM-MS API endpoint
+        const algorithmType = currentModel === 'LLM-MS-OUA' ? 'stepwise' : 'mab';
+        const apiEndpoint = '/api/send_message_llmms';
+        // Create a config object with only the parameters needed for the selected algorithm
+        const configToSend = {
+            ALGORITHM_TYPE: llmMsConfig.ALGORITHM_TYPE
+        };
+        // Add the appropriate parameters based on algorithm type
+        if (algorithmType === 'stepwise') {
+            // OUA parameters
+            configToSend.START_TOKENS = llmMsConfig.START_TOKENS || 64;
+            configToSend.MAX_ROUNDS = llmMsConfig.MAX_ROUNDS || 10;
+            configToSend.MAX_TOKENS = llmMsConfig.MAX_TOKENS || 1024;
+            configToSend.ALPHA = llmMsConfig.ALPHA || 0.7;
+            configToSend.BETA = llmMsConfig.BETA || 0.3;
+            configToSend.DYNAMIC_MARGIN_COEFF = llmMsConfig.DYNAMIC_MARGIN_COEFF || 0.5;
+            configToSend.EMBEDDING_MODEL = llmMsConfig.EMBEDDING_MODEL || 'nomic-embed-text';
+            configToSend.MODELS = llmMsConfig.MODELS || [];
+        } else {
+            // MAB parameters
+            configToSend.MAX_ROUNDS = llmMsConfig.MAX_ROUNDS || 50;
+            configToSend.MAX_TOKENS = llmMsConfig.MAX_TOKENS || 1024;
+            configToSend.XPLORE_COEFF = llmMsConfig.XPLORE_COEFF || 0.3;
+            configToSend.EMBEDDING_MODEL = llmMsConfig.EMBEDDING_MODEL || 'nomic-embed-text';
+            configToSend.MODELS = llmMsConfig.MODELS || [];
+        }
+        console.log("submitRequest: Sending request to API endpoint:", apiEndpoint);
+        console.log("submitRequest: Request body:", {
+            messages: hiddenHistoryMessage ? [hiddenHistoryMessage, ...messagesFromLastSummarized] : messagesFromLastSummarized,
+            algorithm_type: algorithmType,
+            config: configToSend,
+            system_prompt: "You are a helpful assistant."
+        });
+        // Prepare request body
+        const requestBody = {
+            messages: hiddenHistoryMessage ? [hiddenHistoryMessage, ...messagesFromLastSummarized] : messagesFromLastSummarized,
+            algorithm_type: algorithmType,
+            config: configToSend,
+            system_prompt: "You are a helpful assistant."
+        };
+        const response = await fetch(apiEndpoint, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+            },
+            body: JSON.stringify(requestBody),
+            signal: signal
+        });
+        if (!response.ok) {
+            throw new Error(`HTTP error! status: ${response.status}`);
+        }
+        // Ensure response.body is readable
+        if (!response.body) {
+            throw new Error('ReadableStream not supported in this browser.');
+        }
+        const reader = response.body.getReader();
+        let jsonBuffer = '';
+        const decoder = new TextDecoder(); // Assuming UTF-8
+
+        activeMessageElements = createStreamingMessage(); // Create message elements
+
+        try { // Added try-catch for the stream reading loop
+            while (true) {
+                const { done, value } = await reader.read();
+
+                if (done) {
+                    isStreaming = false;
+                    if (activeController === controller) activeController = null;
+
+                    // Process any remaining data in jsonBuffer
+                    if (jsonBuffer.trim().length > 0) {
+                        const finalExtraction = extractJsonObjects(jsonBuffer);
+                        for (const jsonObjString of finalExtraction.objects) {
+                            try {
+                                const data = JSON.parse(jsonObjString);
+                                // Process data similar to how it's done in the main loop
+                                // This is a simplified representation; actual processing logic should be reused
+                                if (data.status === 'error' && activeMessageElements.content) {
+                                    updateModelResponse(activeMessageElements, "Error", `<p class="text-danger">Error: ${data.error}</p>`, true, true);
+                                } else if (data.status === 'final_result' && activeMessageElements.content) {
+                                    finalizeStreamingMessage(activeMessageElements, markdownToHtml(data.message || data.completion || ""), data.model_info || "Completed");
+                                } else if (activeMessageElements.content) { // Handle other potential statuses
+                                    // Fallback for other data types if necessary
+                                    updateStreamingMessage(activeMessageElements, activeMessageElements.content.innerHTML + markdownToHtml(data.message || JSON.stringify(data)));
+                                }
+                                // Add more comprehensive status handling here if needed for final chunks
+                            } catch (e) {
+                                console.error("Error parsing JSON object from final buffer:", e, jsonObjString);
+                                if (activeMessageElements.content) {
+                                    updateModelResponse(activeMessageElements, "Error", `<p class="text-danger">Malformed data at stream end.</p>`, true, true);
+                                }
+                            }
+                        }
+                        if (finalExtraction.remainder.trim().length > 0) {
+                            console.warn("Stream ended with non-JSON remainder:", finalExtraction.remainder);
+                            if (activeMessageElements.content && !finalExtraction.objects.length) {
+                                updateModelResponse(activeMessageElements, "Warning", `<p class="text-warning">Stream ended with unprocessed data.</p>`, true, false);
+                            }
+                        }
+                    }
+
+                    if (activeMessageElements.container) {
+                        findAndUpdateBestModel(activeMessageElements);
+                    }
+      
+                    document.getElementById('user-input').disabled = false;
+                    document.getElementById('user-input').focus();
+                    break; // Exit the while loop
+                }
+
+                jsonBuffer += decoder.decode(value, { stream: true });
+                const result = extractJsonObjects(jsonBuffer);
+
+                for (const jsonObjString of result.objects) {
+                    try {
+                        const data = JSON.parse(jsonObjString);
+
+                        // Existing logic for handling different data.status
+                        if (data.status === 'initialized') {
+                            // console.log("Streaming initialized with config:", data.config);
+                            if (activeMessageElements.modelInfo) {
+                                // activeMessageElements.modelInfo.innerHTML = `<small class="text-muted">Initializing with ${data.config.models ? data.config.models.join(', ') : 'default models'}...</small>`;
+                            }
+                        } else if (data.status === 'model_progress' || data.status === 'model_update') {
+                            if (activeMessageElements.container) {
+                                updateModelResponse(
+                                    activeMessageElements,
+                                    data.model_name,
+                                    markdownToHtml(data.output),
+                                    data.is_active || false,
+                                    false,
+                                    data.metrics
+                                );
+                            }
+                        } else if (data.status === 'model_finished') {
+                            if (activeMessageElements.container) {
+                                updateModelResponse(
+                                    activeMessageElements,
+                                    data.model_name,
+                                    markdownToHtml(data.output),
+                                    false, // Not active anymore
+                                    false,
+                                    data.metrics
+                                );
+                                // console.log(`${data.model_name} finished. Reason: ${data.reason}`);
+                            }
+                        } else if (data.status === 'partial_result' || data.status === 'interim_result') {
+                            if (activeMessageElements.content) {
+                                // Main content update
+                                updateStreamingMessage(activeMessageElements, markdownToHtml(data.message), data.model_info);
+                            }
+                        } else if (data.status === 'final_result') {
+                            if (activeMessageElements.content) {
+                                finalizeStreamingMessage(activeMessageElements, markdownToHtml(data.message || data.completion || ""), data.model_info || "Completed");
+                                // console.log("Final result:", data.message);
+                            }
+                            // The loop will break on the next 'done' signal if this is truly final.
+                            // Or, if the server sends 'done:true' with final_result, it could be handled here too.
+                        } else if (data.status === 'error') {
+                            console.error("Streaming error from server:", data.error);
+                            if (activeMessageElements.content) {
+                                updateModelResponse(activeMessageElements, "Error", `<p class="text-danger">Server error: ${data.error}</p>`, true, true);
+                            }
+                            // Optionally, abort streaming if server indicates a fatal error
+                            if (data.done && activeController) {
+                                activeController.abort();
+                            }
+                        } else {
+                            // console.log("Unknown data status:", data);
+                            // Fallback for unknown status, update main content
+                            if (activeMessageElements.content && data.message) {
+                                updateStreamingMessage(activeMessageElements, activeMessageElements.content.innerHTML + markdownToHtml(data.message));
+                            }
+                        }
+                    } catch (e) {
+                        console.error("Error parsing JSON object from stream:", e, jsonObjString);
+                        // Avoid flooding with errors for continuously malformed streams
+                    }
+                }
+                jsonBuffer = result.remainder;
+            }
+        } catch (streamError) { // Catch errors from reader.read() or decoder
+            console.error("Error reading or decoding stream:", streamError);
+            isStreaming = false;
+            if (activeController === controller) activeController = null;
+            if (activeMessageElements.content) {
+                updateModelResponse(activeMessageElements, "Error", `<p class="text-danger">Stream connection error: ${streamError.message}</p>`, true, true);
+            }
+            // Reset UI
+            sendButton.classList.remove('disabled');
+            sendButton.innerHTML = '<i class="fa fa-arrow-up" aria-hidden="true"></i>';
+            document.getElementById('user-input').disabled = false;
+            document.getElementById('user-input').focus();
+        }
+    } catch (error) {
+        if (error.name === 'AbortError') {
+            console.log('Request was aborted');
+        } else {
+            console.error('Error:', error);
+            updateStreamingMessage(streamingElements, 'Error: ' + error.message);
+            finalizeStreamingMessage(streamingElements, 'Error: ' + error.message, { model: 'Error', tokens: 0 });
+        }
+    } finally {
+        isStreaming = false;
+        activeController = null;
+    }
 }
