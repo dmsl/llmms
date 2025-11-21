@@ -23,6 +23,6 @@ dist-ssr
 *.sln
 *.sw?
 
-
+# Python
 *.pyc
 __pycache__/
