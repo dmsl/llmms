@@ -15,11 +15,6 @@
     <!-- Our responsive CSS -->
     <!-- <link rel="stylesheet" href="/css/responsive.css"> -->
 
-    <!-- Add these scripts in the head section, before your main script.js is loaded -->
-    <!-- TensorFlow.js Core and Universal Sentence Encoder -->
-    <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs"></script>
-    <script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/universal-sentence-encoder"></script>
-
     <!-- PDF.js for PDF parsing -->
     <!-- <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/2.11.338/pdf.min.js"></script> -->
 
@@ -140,12 +135,18 @@
                                 <span class="sr-only">Attach File</span>
                             </div>
 
-                            <!-- Radio button for RAG instead of icon -->
-                            <div class="relative d-flex align-items-center mx-2">
-                                <input type="checkbox" id="rag-toggle" class="form-check-input me-1"
-                                    title="Toggle Local RAG">
-                                <label for="rag-toggle" class="form-check-label small text-muted">Local RAG</label>
-                            </div>
+                            <!-- Local RAG Toggle -->
+                            <label 
+                                for="rag-toggle"
+                                id="rag-toggle-label"
+                                class="d-inline-flex align-items-center gap-2 px-2 py-1 rounded border transition-all cursor-pointer"
+                                style="font-size: 0.75rem; white-space: nowrap;"
+                                title="Toggle Local RAG for document context">
+                                <input type="checkbox" id="rag-toggle" class="d-none">
+                                <i class="fa fa-database" style="font-size: 0.8rem;"></i>
+                                <span class="fw-medium">Local RAG</span>
+                                <i class="fa fa-check" id="rag-check-icon" style="font-size: 0.7rem; opacity: 0; transition: opacity 0.2s;"></i>
+                            </label>
 
                             <!-- Add file info container -->
                             <div id="file-info-container" class="d-none">
@@ -199,11 +200,6 @@
     <!-- Load our document processing modules -->
     <script src="/js/script.js?v=1"></script>
     <script src="/js/responsive.js?v=1"></script>
-
-    <!-- Browser RAG Implementation -->
-    <script src="/js/browser-rag/indexed-db-vector-store.js?v=1"></script>
-    <script src="/js/browser-rag/browser-retriever.js?v=1"></script>
-    <script src="/js/browser-rag/script-rag.js?v=1"></script>
 
 
 
