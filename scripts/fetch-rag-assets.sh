@@ -27,7 +27,8 @@ get() {  # url, path under vendor/
 get "$NPM/@huggingface/transformers@4.3.1/dist/transformers.min.js" transformers/transformers.min.js
 get "$NPM/$ORT/ort-wasm-simd-threaded.asyncify.mjs" transformers/ort-wasm-simd-threaded.asyncify.mjs
 get "$NPM/$ORT/ort-wasm-simd-threaded.asyncify.wasm" transformers/ort-wasm-simd-threaded.asyncify.wasm
-for file in config.json tokenizer.json tokenizer_config.json special_tokens_map.json onnx/model_quantized.onnx; do
+# model_quantized runs on the processor, model_fp16 on a graphics card.
+for file in config.json tokenizer.json tokenizer_config.json special_tokens_map.json onnx/model_quantized.onnx onnx/model_fp16.onnx; do
     get "$HF/$file" "models/$MODEL/$file"
 done
 

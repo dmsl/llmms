@@ -1551,11 +1551,12 @@ function chatApp() {
             return task.promise;
         },
 
-        showRagProgress({ stage, percent, processedChunks, totalChunks }) {
+        showRagProgress({ stage, percent, processedChunks, totalChunks, backend }) {
             if (stage === 'model') {
-                this.ragProgress = `Preparing document search (first time downloads about 150 MB)… ${percent}%`;
+                this.ragProgress = `Preparing document search (the first time downloads up to 280 MB)… ${percent}%`;
             } else if (stage === 'index') {
-                this.ragProgress = `Indexing document… ${processedChunks} of ${totalChunks} passages`;
+                const where = backend === 'gpu' ? 'graphics card' : 'processor';
+                this.ragProgress = `Indexing document on the ${where}… ${processedChunks} of ${totalChunks} passages`;
             }
         },
 
@@ -2094,6 +2095,10 @@ function chatApp() {
                 error: ''
             });
             this.ragLog('RAG:indexDone', { sessionId, fileId, chunkCount: result.chunkCount || 0 });
+            if (result.seconds >= 5) {
+                const where = result.backend === 'gpu' ? 'graphics card' : 'processor';
+                this.ragNotice = `Indexed ${result.chunkCount} passages in ${result.seconds} s on the ${where}.`;
+            }
             this.addSessionDocumentRef({
                 fileId,
                 name: file.name,
