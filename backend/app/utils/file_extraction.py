@@ -23,27 +23,27 @@ def extract_text_from_image(file_path):
 
 
 def handle_text_extraction(file):
+    temp_file_path = None
     try:
         filename = file.filename.lower()
-        with tempfile.NamedTemporaryFile(delete=False, suffix=filename) as temp_file:
-            file.save(temp_file.name)
+        suffix = os.path.splitext(filename)[1]
+        with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as temp_file:
             temp_file_path = temp_file.name
+        file.save(temp_file_path)
 
         if filename.endswith(".pdf"):
-            text = extract_text_from_pdf(temp_file_path)
-        elif filename.endswith(".txt"):
-            # Read the content from the saved text file
+            return extract_text_from_pdf(temp_file_path)
+        if filename.endswith(".txt"):
             with open(temp_file_path, "r", encoding="utf-8") as txt_file:
-                text = txt_file.read()
-        elif any(
-            filename.endswith(ext) for ext in [".png", ".jpg", ".jpeg", ".tiff", ".bmp"]
-        ):
-            text = extract_text_from_image(temp_file_path)
-        else:
-            text = "Unsupported file format. Please upload PDF, TXT, or image."
-
-        os.unlink(temp_file_path)
-        return text
+                return txt_file.read()
+        if filename.endswith((".png", ".jpg", ".jpeg", ".tiff", ".bmp")):
+            return extract_text_from_image(temp_file_path)
+        return "Unsupported file format. Please upload PDF, TXT, or image."
 
     except Exception as e:
         return f"Error processing file: {str(e)}"
+
+    finally:
+        # The upload must not stay on disk, including when extraction fails.
+        if temp_file_path and os.path.exists(temp_file_path):
+            os.unlink(temp_file_path)
