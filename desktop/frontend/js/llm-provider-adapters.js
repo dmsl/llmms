@@ -1052,7 +1052,7 @@ async function probeOllamaToolSupport(settings, modelId) {
 }
 
 async function requestOpenAICompatibleCompletion(settings, request, handlers) {
-  const payload = buildOpenAIPayload(request);
+  const payload = buildOpenAIPayload(request, settings);
   const response = await fetch(resolveOpenAIChatUrl(settings.baseUrl), {
     method: 'POST',
     headers: buildHeaders(settings, { 'Content-Type': 'application/json' }),
@@ -1129,16 +1129,20 @@ async function requestAnthropicCompletion(settings, request, handlers) {
   return parseAnthropicStream(response, handlers, request.model, settings.providerType);
 }
 
-function buildOpenAIPayload(request) {
+function buildOpenAIPayload(request, settings) {
   const payload = {
     model: request.model,
     messages: mapInternalMessagesToOpenAI(request.messages),
-    stream: !!request.stream,
-    temperature: request.temperature ?? 0.7
+    stream: !!request.stream
   };
 
+  if (request.temperature !== undefined) {
+    payload.temperature = request.temperature;
+  }
+
   if (request.maxTokens) {
-    payload.max_tokens = request.maxTokens;
+    // OpenAI's own service renamed this field; compatible servers still use the old one.
+    payload[settings.baseUrl.includes('api.openai.com') ? 'max_completion_tokens' : 'max_tokens'] = request.maxTokens;
   }
 
   if (request.thinkingSupported === true) {

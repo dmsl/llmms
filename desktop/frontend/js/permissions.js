@@ -54,6 +54,8 @@ export async function confirmWrite(path, content) {
 
     const handleKeydown = (event) => {
       if (event.key === 'Escape') {
+        // Mark it used, so it does not also stop the running reply.
+        event.preventDefault();
         finish(false);
       }
     };

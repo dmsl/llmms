@@ -990,6 +990,12 @@ function chatApp() {
                 this.scrollToBottom();
             });
             
+            this.$watch('currentSession', () => {
+                this.stopVoiceInput();
+                this.stopReadAloud();
+                this.cancelEdit();
+            });
+
             // Auto-resize textarea
             this.$watch('userInput', () => {
                 const textarea = document.querySelector('#input-area textarea');
@@ -4334,7 +4340,7 @@ function chatApp() {
         canRegenerate(message) {
             const last = this.messages[this.messages.length - 1];
             if (message.role !== 'assistant' || last?.id !== message.id) return false;
-            if (this.hasActiveResponse() || this.uploadedFiles.length > 0) return false;
+            if (this.preparingSend || this.hasActiveResponse() || this.uploadedFiles.length > 0) return false;
             const question = this.messages.findLast(m => m.role === 'user');
             return !!question && !question.hasImage;
         },
@@ -4347,6 +4353,8 @@ function chatApp() {
 
         // Drop the message at `index` and everything after it, then send `text`.
         async resendFrom(index, text) {
+            if (this.preparingSend || index < 0) return;
+            this.stopReadAloud();
             const draft = this.userInput;
             this.messages.splice(index);
             this.userInput = text;
@@ -4356,8 +4364,13 @@ function chatApp() {
             await sending;
         },
 
+        hasOpenDialog() {
+            return [this.modal, this.mcpConfigModal, this.jsonEditorModal, this.workspaceModal, this.workspaceResourcesModal]
+                .some(dialog => dialog?.show) || this.localRagManagerOpen;
+        },
+
         handleShortcut(event) {
-            if (event.isComposing || this.onboarding.open) return;
+            if (event.defaultPrevented || event.isComposing || this.onboarding.open) return;
             const command = (event.ctrlKey || event.metaKey) && event.shiftKey;
             const key = event.key.toLowerCase();
             const typing = event.target.closest?.('input, textarea, select, [contenteditable]');
@@ -4368,7 +4381,7 @@ function chatApp() {
             } else if (command && key === 's') {
                 event.preventDefault();
                 this.sidebarOpen = !this.sidebarOpen;
-            } else if (key === 'escape' && this.hasActiveResponse()) {
+            } else if (key === 'escape' && this.hasActiveResponse() && !this.hasOpenDialog()) {
                 this.stopCurrentSessionResponses(this.currentSession, 'Stopped.');
             } else if (key === '/' && !typing && !event.ctrlKey && !event.metaKey) {
                 event.preventDefault();
@@ -4450,6 +4463,7 @@ function chatApp() {
                 this.newChat();
             }
             if (this.preparingSend) return;
+            this.stopVoiceInput();
             const sessionId = this.currentSession;
             if (this.getInFlightRequestCount(sessionId) > 0) {
                 await this.stopCurrentSessionResponses(sessionId, 'Interrupted by a newer message.');
@@ -4961,17 +4975,10 @@ function chatApp() {
             // Parse markdown ONLY if marked.js is available and content is raw text
             if (window.marked && messages[messageIndex]) {
                 try {
-                    const rawContent = messages[messageIndex].content;
-                    
-                    // Check if content is already parsed HTML (contains real HTML block tags)
-                    const htmlTagPattern = /<(p|div|h[1-6]|ul|ol|li|pre|code|blockquote|strong|em|a|table|thead|tbody|tr|td|th|br|hr)\b/i;
-                    if (htmlTagPattern.test(rawContent)) {
-                        console.log('[ChatApp] Content already parsed, skipping markdown');
-                        return;
-                    }
-                    
-                    console.log('[ChatApp] Parsing markdown for message:', rawContent.substring(0, 50));
-                    messages[messageIndex].content = window.marked.parse(rawContent);
+                    // Always render the markdown source. Guessing from tags skipped replies
+                    // that merely quoted HTML inside a code block.
+                    const message = messages[messageIndex];
+                    message.content = window.marked.parse(message.rawText ?? message.content);
                     if (sessionId !== this.currentSession) {
                         return;
                     }
