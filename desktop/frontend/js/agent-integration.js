@@ -6,6 +6,7 @@
  */
 
 import { CITATION_RULE, passagePrompt } from './rag/citations.js';
+import { clipMiddle, shrinkToolResults, toolResultLimit, toolResultText } from './chat/agent.js';
 import { estimateTokens, fitHistory, messageTokens, replyReserve } from './chat/context.js';
 import { summaryMessage, validSummary } from './chat/summary.js';
 import { resolveContextLimit } from './llm-provider-adapters.js';
@@ -33,7 +34,8 @@ const RAG_ENDPOINT = 'https://chatucy.cs.ucy.ac.cy/api/rag_retrieve';
 // Maps a chat to its random server-side document session.
 const SERVER_RAG_SESSIONS_KEY = 'chatucy:server-rag-sessions';
 const LLM_MAX_RETRIES = 2;
-const TOOL_RESULT_CHAR_LIMIT = 8000;
+const TOOL_RESULT_CHAR_LIMIT = 16000;
+const AGENT_MAX_STEPS = 50; // real tasks on files take many steps
 const MODEL_CAPABILITY_CACHE_TTL_MS = 5 * 60 * 1000;
 const MINI_SEARCH_MAX_STEPS = 2;
 const MINI_SEARCH_TIMEOUT_MS = 9000;
@@ -232,13 +234,13 @@ export async function askAgent(
   const normalizedMode = mode === 'agent' ? 'agent' : 'ask';
 
   const aboutDocuments = Boolean(handlers?.hasPassages) || promptText !== userMessage;
-  let messages = buildSteeringPrompts(normalizedMode, toolSchemas);
+  const local = handlers?.localTools;
+  let messages = local ? [{ role: 'system', content: local.context }] : buildSteeringPrompts(normalizedMode, toolSchemas);
   // The general "ask follow-up questions" prompts work against answering from passages.
   if (aboutDocuments && normalizedMode === 'ask') messages = [];
   if (handlers?.generation?.systemPrompt) {
     messages.push({ role: 'system', content: handlers.generation.systemPrompt });
   }
-  if (handlers?.localTools) messages.push({ role: 'system', content: handlers.localTools.context });
   if (handlers?.workspaceInstructions?.trim()) {
     messages.push({ role: 'system', content: `Instructions for this workspace:\n${handlers.workspaceInstructions.trim()}` });
   }
@@ -274,11 +276,23 @@ export async function askAgent(
   }
 
   let iterations = 0;
-  const maxIterations = 20;
+  const maxIterations = local ? AGENT_MAX_STEPS : 20;
+  const limit = await resolveContextLimit(getProviderSettings(), model, {
+    override: handlers?.generation?.contextTokens,
+    modelContext: handlers?.modelContext
+  });
+  const reserve = replyReserve(limit, {
+    maxTokens: handlers?.generation?.maxTokens,
+    thinking: handlers?.thinkingSupported === true && handlers?.thinkingEnabled === true
+  });
+  const resultLimit = toolResultLimit(limit, TOOL_RESULT_CHAR_LIMIT);
+  const schemaTokens = estimateTokens(JSON.stringify(toolSchemas));
+  let lastBatch = 0;
   let lastAssistantContent = '';
 
   while (iterations < maxIterations) {
     iterations += 1;
+    shrinkToolResults(messages, limit - reserve - schemaTokens, lastBatch);
 
     const response = await callLLM(messages, toolSchemas, model, modelSupportsTooling, {
       stream: false,
@@ -310,7 +324,14 @@ export async function askAgent(
       };
     }
 
-    const toolResults = await executeTools(executionPlan, { alreadyPlanned: true, handlers });
+    // A reply cut off by the length limit may hold half-written arguments.
+    const cutOff = [response?.finishReason, response?.incompleteReason].some(reason => /length|max_(output_)?tokens/i.test(String(reason || '')));
+    const toolResults = cutOff
+      ? executionPlan.map(({ id, name }) => ({ id, name, success: false, error: 'Not run: your reply was cut off by the length limit. Send the call again, in smaller steps.' }))
+      : await executeTools(executionPlan, { alreadyPlanned: true, handlers });
+    lastBatch = toolResults.length;
+    handlers?.onToolLog?.(toolResults.map((result, index) =>
+      `${result.name} ${clipMiddle(JSON.stringify(executionPlan[index]?.args || {}), 160)} ${result.success ? 'ok' : 'failed'}`));
     const assistantContent = stripToolTags(getMessageContentText(assistantMessage?.content));
     messages.push({
       role: 'assistant',
@@ -323,7 +344,7 @@ export async function askAgent(
         role: 'tool',
         tool_call_id: result.id,
         name: result.name,
-        content: serializeToolResultForModel(result)
+        content: toolResultText(result, resultLimit)
       });
     }
   }
@@ -815,7 +836,8 @@ function buildExecutionPlan(toolCalls) {
   const base = (Array.isArray(toolCalls) ? toolCalls : []).map((toolCall, index) => ({
     id: toolCall?.id || `tool_${index}`,
     name: toolCall?.name,
-    args: isPlainObject(toolCall?.args) ? toolCall.args : {}
+    args: isPlainObject(toolCall?.args) ? toolCall.args : {},
+    invalid: toolCall?.invalid === true
   }));
 
   const hasBrowserToolCall = base.some(tc => typeof tc?.name === 'string' && tc.name.startsWith('browser_'));
@@ -899,16 +921,16 @@ function parseToolArguments(argsRaw, toolName) {
   }
 
   if (typeof argsRaw !== 'string') {
-    console.warn(`[Agent] Invalid arguments format for ${toolName}; defaulting to empty object`);
-    return {};
+    console.warn(`[Agent] Invalid arguments format for ${toolName}; not running it`);
+    return null;
   }
 
   try {
     const parsed = JSON.parse(argsRaw);
-    return isPlainObject(parsed) ? parsed : {};
+    return isPlainObject(parsed) ? parsed : null;
   } catch (error) {
     console.warn(`[Agent] Failed to parse JSON arguments for ${toolName}:`, error);
-    return {};
+    return null;
   }
 }
 
@@ -934,66 +956,32 @@ function pruneArgsBySchema(args, schema) {
 function extractToolCalls(response, toolSchemas = []) {
   const toolCalls = [];
   const message = response?.message || response?.choices?.[0]?.message;
-  const allowedTools = new Map();
-  const enforceAllowList = Array.isArray(toolSchemas) && toolSchemas.length > 0;
+  const known = new Map(toolSchemas.map(normalizeToolSchema).filter(Boolean).map(tool => [tool.name, tool]));
 
-  for (const tool of toolSchemas || []) {
-    const normalized = normalizeToolSchema(tool);
-    if (normalized) {
-      allowedTools.set(normalized.name, normalized);
-    }
-  }
+  // Unknown names and unreadable arguments are kept: running them reports the
+  // mistake to the model, which can then correct itself.
+  const add = (id, rawName, rawArgs) => {
+    const name = typeof rawName === 'string' ? rawName.trim() : '';
+    if (!name) return;
+    const parsed = parseToolArguments(rawArgs, name);
+    const schema = known.get(name)?.parameters;
+    toolCalls.push({ id, name, args: parsed ? (schema ? pruneArgsBySchema(parsed, schema) : parsed) : {}, invalid: !parsed });
+  };
 
-  if (message?.tool_calls && Array.isArray(message.tool_calls)) {
-    for (const [index, toolCall] of message.tool_calls.entries()) {
-      const functionPayload = toolCall?.function || toolCall;
-      const name = typeof functionPayload?.name === 'string' ? functionPayload.name.trim() : '';
-      if (!name) continue;
-      if (enforceAllowList && !allowedTools.has(name)) continue;
-
-      const toolDef = allowedTools.get(name);
-      const parsedArgs = parseToolArguments(functionPayload.arguments, name);
-      const args = toolDef ? pruneArgsBySchema(parsedArgs, toolDef.parameters) : parsedArgs;
-      toolCalls.push({ id: toolCall.id || `tool_${index}`, name, args });
-    }
-  }
-
-  if (message?.function_call && !toolCalls.length) {
-    const name = message.function_call?.name;
-    if (name && (!enforceAllowList || allowedTools.has(name))) {
-      const toolDef = allowedTools.get(name);
-      const parsedArgs = parseToolArguments(message.function_call.arguments, name);
-      const args = toolDef ? pruneArgsBySchema(parsedArgs, toolDef.parameters) : parsedArgs;
-      toolCalls.push({ id: 'func_0', name, args });
-    }
-  }
-
+  (Array.isArray(message?.tool_calls) ? message.tool_calls : []).forEach((call, index) => {
+    const payload = call?.function || call;
+    add(call.id || `tool_${index}`, payload?.name, payload?.arguments);
+  });
+  if (!toolCalls.length && message?.function_call) add('func_0', message.function_call.name, message.function_call.arguments);
   if (!toolCalls.length && Array.isArray(response?.toolCalls)) {
-    for (const [index, item] of response.toolCalls.entries()) {
-      const functionPayload = item?.function || item;
-      const name = typeof functionPayload?.name === 'string' ? functionPayload.name.trim() : '';
-      if (!name) continue;
-      if (enforceAllowList && !allowedTools.has(name)) continue;
-
-      const toolDef = allowedTools.get(name);
-      const parsedArgs = parseToolArguments(functionPayload.arguments, name);
-      const args = toolDef ? pruneArgsBySchema(parsedArgs, toolDef.parameters) : parsedArgs;
-      toolCalls.push({ id: item.id || `tool_${index}`, name, args });
-    }
+    response.toolCalls.forEach((item, index) => {
+      const payload = item?.function || item;
+      add(item.id || `tool_${index}`, payload?.name, payload?.arguments);
+    });
   }
-
   if (!toolCalls.length && Array.isArray(response?.output)) {
-    const fnItems = response.output.filter(item => item?.type === 'function_call');
-    for (const [index, item] of fnItems.entries()) {
-      const name = typeof item.name === 'string' ? item.name.trim() : '';
-      if (!name) continue;
-      if (enforceAllowList && !allowedTools.has(name)) continue;
-
-      const toolDef = allowedTools.get(name);
-      const parsedArgs = parseToolArguments(item.arguments, name);
-      const args = toolDef ? pruneArgsBySchema(parsedArgs, toolDef.parameters) : parsedArgs;
-      toolCalls.push({ id: item.call_id || item.id || `out_${index}`, name, args });
-    }
+    response.output.filter(item => item?.type === 'function_call')
+      .forEach((item, index) => add(item.call_id || item.id || `out_${index}`, item.name, item.arguments));
   }
 
   return toolCalls;
@@ -1064,6 +1052,8 @@ async function executeTools(toolCalls, options = {}) {
   if (window.mcpBrowserClient) {
     for (const toolCall of plannedCalls) {
       try {
+        if (toolCall.invalid) throw new Error('The arguments were not a valid JSON object. Send the call again.');
+
         // The desktop app's own tools run on this computer, not on an MCP server.
         const local = handlers.localTools;
         if (local?.has(toolCall.name)) {
@@ -1083,7 +1073,7 @@ async function executeTools(toolCalls, options = {}) {
         const allTools = window.mcpBrowserClient.getAllTools();
         const toolInfo = allTools.find(t => t.modelName === toolCall.name && t.enabled !== false);
         if (!toolInfo) {
-          throw new Error(`Tool '${toolCall.name}' not found in any connected MCP server`);
+          throw new Error(`There is no tool called '${toolCall.name}'.`);
         }
 
         // A person decides before anything runs. Server hints are not trusted.
@@ -1144,54 +1134,6 @@ async function executeTools(toolCalls, options = {}) {
   }
 
   throw new Error('Tool execution not available - MCP not initialized');
-}
-
-function serializeToolResultForModel(result) {
-  const compact = result.success
-    ? { ok: true, result: sanitizeToolPayload(result.result) }
-    : { ok: false, error: result.error || 'Unknown tool error' };
-
-  let text;
-  try {
-    text = JSON.stringify(compact);
-  } catch {
-    text = JSON.stringify({ ok: false, error: 'Failed to serialize tool output' });
-  }
-
-  if (text.length <= TOOL_RESULT_CHAR_LIMIT) {
-    return text;
-  }
-
-  return JSON.stringify({
-    ok: compact.ok,
-    truncated: true,
-    note: `Tool output exceeded ${TOOL_RESULT_CHAR_LIMIT} chars and was truncated`,
-    preview: text.slice(0, TOOL_RESULT_CHAR_LIMIT)
-  });
-}
-
-function sanitizeToolPayload(payload) {
-  if (payload == null) return payload;
-
-  if (typeof payload === 'string') {
-    return payload.length > TOOL_RESULT_CHAR_LIMIT ? payload.slice(0, TOOL_RESULT_CHAR_LIMIT) : payload;
-  }
-
-  try {
-    const serialized = JSON.stringify(payload);
-    if (serialized.length <= TOOL_RESULT_CHAR_LIMIT) {
-      return payload;
-    }
-    return {
-      truncated: true,
-      preview: serialized.slice(0, TOOL_RESULT_CHAR_LIMIT)
-    };
-  } catch {
-    return {
-      truncated: true,
-      preview: String(payload).slice(0, TOOL_RESULT_CHAR_LIMIT)
-    };
-  }
 }
 
 function isBrowserSessionStartTool(toolName) {

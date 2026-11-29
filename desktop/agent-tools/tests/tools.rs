@@ -77,7 +77,7 @@ fn commands_report_output_failures_and_time_limits() {
     assert!(run(&w, "run_command", json!({ "command": "(sleep 30; touch late) & echo started" })).unwrap().contains("started"));
     assert!(started.elapsed().as_secs() < 5);
     let long = run(&w, "run_command", json!({ "command": "seq 1 100000" })).unwrap();
-    assert!(long.len() < 13_000 && long.ends_with("100000\n"));
+    assert!(long.len() < 13_000 && long.starts_with("1\n2\n") && long.contains("left out") && long.ends_with("100000\n"), "{}", long.len());
 }
 
 #[test]
@@ -91,4 +91,14 @@ fn only_reading_is_free() {
     assert!(w.describe("run_command", &json!({ "command": "x".repeat(3000) })).is_err());
     assert!(w.describe("write_file", &json!({ "path": "../x", "content": "" })).is_err());
     assert!(definitions().to_string().len() < 2200, "{}", definitions().to_string().len());
+}
+
+#[test]
+fn edits_tolerate_spacing_and_quotes() {
+    let (_dir, w) = setup();
+    fs::write(w.root().join("q.txt"), "a = \u{2018}x\u{2019}   \nb\nc\n").unwrap();
+    run(&w, "edit_file", json!({ "path": "q.txt", "old_string": "a = 'x'\nb", "new_string": "a = 1\nb" })).unwrap();
+    assert_eq!(fs::read_to_string(w.root().join("q.txt")).unwrap(), "a = 1\nb\nc\n");
+    fs::write(w.root().join("d.txt"), "y \nz\ny  \n").unwrap();
+    assert!(run(&w, "edit_file", json!({ "path": "d.txt", "old_string": "y\n", "new_string": "" })).is_ok() == false);
 }
