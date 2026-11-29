@@ -6,6 +6,8 @@
  */
 
 import { CITATION_RULE, passagePrompt } from './rag/citations.js';
+import { estimateTokens, fitHistory, messageTokens, replyReserve } from './chat/context.js';
+import { resolveContextLimit } from './llm-provider-adapters.js';
 import { getTimerManager } from './utils/timer-manager.js';
 import {
   DEFAULT_PROVIDER_SETTINGS,
@@ -235,11 +237,15 @@ export async function askAgent(
   if (handlers?.generation?.systemPrompt) {
     messages.push({ role: 'system', content: handlers.generation.systemPrompt });
   }
+  if (handlers?.workspaceInstructions?.trim()) {
+    messages.push({ role: 'system', content: `Instructions for this workspace:\n${handlers.workspaceInstructions.trim()}` });
+  }
   // The rule is added only when this message really carries passages.
   if (aboutDocuments) {
     messages.push({ role: 'system', content: CITATION_RULE });
   }
-  messages = messages.concat(await buildMessages(conversationHistory, promptText, images.length ? images : null));
+  const built = await buildMessages(conversationHistory, promptText, images.length ? images : null);
+  messages = messages.concat(await trimToContext(messages, built, model, handlers, toolSchemas));
 
   // Questions about documents go straight to the model, with no web search tools.
   if (aboutDocuments && (normalizedMode === 'ask' || !modelSupportsTooling || !hasAvailableTools)) {
@@ -251,7 +257,9 @@ export async function askAgent(
       thinkingSupported: handlers?.thinkingSupported === true
     });
     // Never leave a blank reply: say why there is none.
-    return String(response?.text || '').trim() ? response : { ...response, text: extractFinalContent(response) };
+    if (String(response?.text || '').trim()) return response;
+    const notice = extractFinalContent(response);
+    return { ...response, text: notice, failed: true };
   }
 
   if (normalizedMode === 'ask' || !modelSupportsTooling || !hasAvailableTools) {
@@ -573,6 +581,26 @@ RULES:
   return prompts;
 }
 
+// Everything but the oldest turns that do not fit the model's context window.
+async function trimToContext(systemMessages, built, model, handlers, toolSchemas) {
+  const current = built[built.length - 1];
+  const history = built.slice(0, -1);
+  const limit = await resolveContextLimit(getProviderSettings(), model, {
+    override: handlers?.generation?.contextTokens,
+    modelContext: handlers?.modelContext
+  });
+  const reserve = replyReserve(limit, {
+    maxTokens: handlers?.generation?.maxTokens,
+    thinking: handlers?.thinkingSupported === true && handlers?.thinkingEnabled === true
+  });
+  // The search and tool notes added later need room too.
+  const extra = 300 + estimateTokens(JSON.stringify(toolSchemas || []));
+  const fixedTokens = [...systemMessages, current].reduce((sum, message) => sum + messageTokens(message), extra);
+  const { messages, dropped } = fitHistory(history, { limit, reserve, fixedTokens });
+  handlers?.onContext?.({ limit, dropped, kept: messages.length });
+  return [...messages, current];
+}
+
 async function buildMessages(conversationHistory, userMessage, uploadedFile = null) {
   const messages = conversationHistory.map(msg => ({
     role: msg.role,
@@ -659,6 +687,8 @@ function extractFinalContent(response) {
   if (content) return content;
 
   // Say what happened: usually thinking filled the model's context window.
+  // A notice, not something the model said: keep it out of later turns.
+  if (response) response.failed = true;
   const cutOff = [response?.finishReason, response?.incompleteReason].some(reason => /length|max/i.test(String(reason || '')));
   return cutOff
     ? 'The model ran out of room before it could answer. Turn Thinking off, start a new chat, or pick a model with a larger context.'

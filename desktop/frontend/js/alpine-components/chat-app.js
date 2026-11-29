@@ -89,7 +89,9 @@ import { extractImageTextWithOcr } from './image-ocr.js';
 import { formatEvidenceContext } from '../searchProviders.js';
 import { decorateCodeBlocks, formatMessageTime, messagePlainText } from '../message-tools.js';
 import { chatExtras } from './chat-extras.js';
-import { filePreview } from '../file-preview.js';
+import { filePreview, imageForHistory } from '../file-preview.js';
+import { historyFor } from '../chat/context.js';
+import { loadState, putAttachment, saveState, watchState } from '../chat/state-store.js';
 import { linkCitations, passagePrompt, searchQueryFor } from '../rag/citations.js';
 
 window.askAgent = askAgent;
@@ -97,6 +99,7 @@ window.askAgent = askAgent;
 // API Base URL for model loading (Electron will use this to get available models)
 const API_BASE_URL = 'https://chatucy.cs.ucy.ac.cy/api';
 const LAST_MODEL_KEY = 'chatucy_last_model';
+const CURRENT_SESSION_KEY = 'chatucy_current_session';
 const STORAGE_KEYS = {
     appState: 'chat_app_state_v2',
     appStateBackup: 'chat_app_state_v2_backup',
@@ -362,6 +365,13 @@ function sanitizeMessageForPersistence(msg) {
     // Persist completed content only; drop transient typing cursor artifacts.
     safe.content = stripTypingCursor(safe.content ?? '');
 
+    // A reply saved while still being written is incomplete if nothing more arrives.
+    if (msg?.isStreaming || msg?.isTyping) safe.interrupted = true;
+    if (msg?.isTyping) {
+        safe.content = '';
+        safe.rawText = '';
+    }
+
     // Remove transient UI flags that should not survive reloads.
     delete safe.isTyping;
     delete safe.isStreaming;
@@ -373,6 +383,7 @@ function sanitizeMessageForPersistence(msg) {
 
 function hydrateMessageFromPersistence(msg) {
     const safe = sanitizeMessageForPersistence(msg || {});
+    if (safe.interrupted) safe.finishReason = safe.finishReason || 'interrupted';
     safe.isTyping = false;
     safe.isStreaming = false;
     if (safe.role === 'reasoning' && typeof safe.expanded !== 'boolean') {
@@ -435,6 +446,8 @@ function chatApp() {
         localRagWarmupDone: false,
         localRagWarmupInProgress: false,
         localRagTraceSeq: 0,
+        stateReady: false,
+        storageError: '',
         ragProgress: '',
         ingestingEntry: null,
         ragNotice: '',
@@ -864,8 +877,6 @@ function chatApp() {
         
         async init() {
             window.chatAppState = this;
-            // Remove the loading skeleton once Alpine has applied the real state.
-            this.$nextTick(() => requestAnimationFrame(() => requestAnimationFrame(() => document.documentElement.classList.add('app-ready'))));
             const shouldAutoOpenOnboarding = !localStorage.getItem(ONBOARDING_STORAGE_KEY);
             const pwaEvents = getEventManager('chat-app-pwa-install');
             pwaEvents.add(window, 'beforeinstallprompt', (event) => {
@@ -898,8 +909,15 @@ function chatApp() {
             
             // Load state (with migration from legacy session storage)
             this.loadWorkspaceStoragePolicy();
-            this.loadAppState();
             this.loadLocalRagPrefs();
+            await this.loadAppState();
+            // The old document links are checked once both are loaded.
+            this.sessions.forEach(session => this.pruneSessionDocumentRefs(session.id));
+            this.workspaces.forEach(workspace => this.pruneWorkspaceDocumentRefs(workspace.id));
+            watchState(update => this.applyOutsideChanges(update));
+            window.addEventListener('pagehide', () => this.persistAppState());
+            // Remove the loading skeleton once Alpine has applied the real state.
+            this.$nextTick(() => requestAnimationFrame(() => requestAnimationFrame(() => document.documentElement.classList.add('app-ready'))));
             this.syncChatLayoutSpacing();
             this.observeChatLayoutSpacing();
 
@@ -1365,28 +1383,26 @@ function chatApp() {
             this.mcpConfigModal.toolsByServer = byServer;
         },
 
-        loadAppState() {
-            let loaded = false;
+        async loadAppState() {
             try {
-                let raw = localStorage.getItem(STORAGE_KEYS.appState);
-                if (!raw) {
-                    raw = localStorage.getItem(STORAGE_KEYS.appStateBackup);
-                }
-                if (raw) {
-                    const parsed = JSON.parse(raw);
-                    this.sessions = this.normalizeSessions(parsed.sessions || []);
-                    this.workspaces = this.normalizeWorkspaces(parsed.workspaces || []);
-                    this.workspaceFiles = this.normalizeWorkspaceFiles(parsed.workspaceFiles || []);
-                    this.currentSession = parsed.currentSession || null;
-                    loaded = true;
+                const saved = await loadState();
+                if (saved) {
+                    this.sessions = this.normalizeSessions(saved.sessions || []);
+                    this.workspaces = this.normalizeWorkspaces(saved.workspaces || []);
+                    this.workspaceFiles = this.normalizeWorkspaceFiles(saved.workspaceFiles || []);
+                    const wanted = localStorage.getItem(CURRENT_SESSION_KEY) || saved.currentSession;
+                    this.currentSession = this.sessions.some(s => s.id === wanted) ? wanted : (this.sessions[0]?.id || null);
+                    this.messages = this.getCurrentSessionRecord()?.messages || [];
+                } else {
+                    this.migrateLegacySessions();
                 }
             } catch (error) {
                 console.error('[ChatApp] Failed to load app state:', error);
+                this.storageError = 'Your saved chats could not be opened. Reload the page; do not clear browser data.';
+                return;
             }
-
-            if (!loaded) {
-                this.migrateLegacySessions();
-            }
+            this.stateReady = true;
+            this.persistAppState();
 
             // Clean up invalid references after migration or load
             const workspaceIds = new Set(this.workspaces.map(w => w.id));
@@ -1402,12 +1418,26 @@ function chatApp() {
                 ...workspace,
                 localDocumentRefs: Array.isArray(workspace.localDocumentRefs) ? workspace.localDocumentRefs : []
             }));
-            this.sessions.forEach(session => {
-                this.pruneSessionDocumentRefs(session.id);
-            });
-            this.workspaces.forEach(workspace => {
-                this.pruneWorkspaceDocumentRefs(workspace.id);
-            });
+        },
+
+        // Another tab saved: take its version of the records it changed.
+        applyOutsideChanges(update) {
+            for (const [name, { records, removed }] of Object.entries(update)) {
+                const normalize = { sessions: 'normalizeSessions', workspaces: 'normalizeWorkspaces', workspaceFiles: 'normalizeWorkspaceFiles' }[name];
+                const incoming = this[normalize](records)
+                    // Never replace a chat this tab is writing a reply into.
+                    .filter(record => !(name === 'sessions' && this.getInFlightRequestCount(record.id) > 0));
+                const changed = new Set([...removed, ...incoming.map(record => record.id)]);
+                this[name] = [...incoming, ...this[name].filter(record => !changed.has(record.id))]
+                    .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+            }
+            const current = this.getCurrentSessionRecord();
+            if (current) {
+                this.messages = current.messages;
+            } else if (this.currentSession) {
+                this.currentSession = this.sessions[0]?.id || null;
+                this.messages = this.getCurrentSessionRecord()?.messages || [];
+            }
         },
 
         loadLocalRagPrefs() {
@@ -2547,19 +2577,21 @@ function chatApp() {
                         ? session.messages.map(msg => sanitizeMessageForPersistence(msg))
                         : []
                 }));
-                const payload = {
-                    version: 2,
-                    sessions: serializableSessions,
-                    workspaces: this.workspaces,
-                    workspaceFiles: this.workspaceFiles,
-                    currentSession: this.currentSession
-                };
-                const serialized = JSON.stringify(payload);
-                localStorage.setItem(STORAGE_KEYS.appState, serialized);
-                localStorage.setItem(STORAGE_KEYS.appStateBackup, serialized);
+                if (!this.stateReady) return;
+                localStorage.setItem(CURRENT_SESSION_KEY, this.currentSession || '');
+                saveState({ sessions: serializableSessions, workspaces: this.workspaces, workspaceFiles: this.workspaceFiles })
+                    .then(() => { this.storageError = ''; })
+                    .catch(error => this.reportStorageError(error));
             } catch (error) {
-                console.error('[ChatApp] Failed to persist app state:', error);
+                this.reportStorageError(error);
             }
+        },
+
+        reportStorageError(error) {
+            console.error('[ChatApp] Failed to persist app state:', error);
+            this.storageError = /quota/i.test(`${error?.name} ${error?.message}`)
+                ? 'Browser storage is full: recent changes are not saved. Delete some chats or export them.'
+                : 'Recent changes could not be saved in this browser.';
         },
 
         setWorkspaceFilter(scope, workspaceId = null) {
@@ -4259,6 +4291,13 @@ function chatApp() {
                 .some(dialog => dialog?.show) || this.localRagManagerOpen;
         },
 
+        // Say so when older messages did not fit, instead of forgetting silently.
+        setContextNote(messageId, sessionId, { dropped, limit }) {
+            const message = this.getMessageById(messageId, sessionId);
+            if (!message || !dropped) return;
+            message.contextNote = `${dropped} earlier message${dropped === 1 ? ' was' : 's were'} left out to fit this model (about ${limit.toLocaleString()} tokens).`;
+        },
+
         // Passages are kept with the reply, so its [n] links keep working later.
         setMessageSources(messageId, sessionId, passages) {
             const message = this.getMessageById(messageId, sessionId);
@@ -4396,7 +4435,7 @@ function chatApp() {
             if (!this.currentSession || !this.sessions.find(s => s.id === this.currentSession)) {
                 this.newChat();
             }
-            if (this.preparingSend) return;
+            if (this.preparingSend || !this.stateReady) return;
             this.stopVoiceInput();
             const sessionId = this.currentSession;
             if (this.getInFlightRequestCount(sessionId) > 0) {
@@ -4504,14 +4543,9 @@ function chatApp() {
                 this.registerRequestAbortController(requestId, requestAbortController);
                 this.saveSessions(sessionId, { immediate: false });
                 
-                // Build conversation history excluding:
-                // - the assistant placeholder being built
-                // - the latest user message, which askAgent() appends explicitly
-                const conversationHistory = sessionMessages.slice(0, -2).map(m => ({
-                    role: m.role,
-                    content: m.rawText ?? m.content
-                })).filter(m => m.role !== 'reasoning');
-                
+                // Everything before this question; askAgent appends the question itself.
+                const earlierMessages = sessionMessages.slice(0, sessionMessages.findIndex(m => m.id === userMessage.id));
+
                 const canUseAgent = this.interactionMode === 'agent';
 
                 // Get MCP tools only for Agent mode (don't start with basicToolSchemas in web mode)
@@ -4594,7 +4628,7 @@ function chatApp() {
                             const ocrResult = await extractImageTextWithOcr(imageEntry.file);
                             const ocrText = (ocrResult?.text || '').trim();
                             if (!ocrText) {
-                                throw new Error('OCR returned empty text');
+                                throw new Error('No text found in this picture');
                             }
                             ocrContextSections.push(`[Image OCR: ${imageEntry.file.name}]\n${ocrText}`);
                             if (privacyOn && localRagRuntimeReady) {
@@ -4615,9 +4649,24 @@ function chatApp() {
                 }
 
                 const visionCapable = this.selectedModelSupportsVision(activeModelId);
-                const imageFilesForVision = queuedImageEntries
-                    .filter(entry => entry?.status === 'ready' && entry?.file)
-                    .map(entry => entry.file);
+                // A model that sees pictures needs no text in them.
+                const imageFilesForVision = queuedImageEntries.map(entry => entry.file).filter(Boolean);
+                if (visionCapable) queuedImageEntries.forEach(entry => { entry.status = 'ready'; entry.error = ''; });
+                const question = sessionMessages.find(m => m.id === userMessage.id);
+                if (question && ocrContextSections.length) question.ocrText = ocrContextSections.join('\n\n');
+                if (question && imageFilesForVision.length) {
+                    const kept = [];
+                    for (const file of imageFilesForVision) {
+                        try {
+                            const id = makeId('img');
+                            await putAttachment(id, await imageForHistory(file));
+                            kept.push(id);
+                        } catch (error) {
+                            console.warn('[ChatApp] Could not keep a picture for later turns:', error);
+                        }
+                    }
+                    question.attachments = kept;
+                }
                 this.ingestingEntry = null;
                 if (!privacyOn) queuedDocumentEntries.forEach(entry => { entry.status = 'uploading'; });
 
@@ -4677,6 +4726,9 @@ function chatApp() {
                     fileForAgent: fileForAgent ? 'present' : 'null'
                 });
 
+                const conversationHistory = await historyFor(earlierMessages, { includeImages: visionCapable });
+                const sessionRecord = this.getSessionById(sessionId);
+
                 // Call agent integration (supports file uploads and conversation context)
                 const result = await window.askAgent(
                     finalQuery,
@@ -4696,6 +4748,9 @@ function chatApp() {
                         hasPassages: localPassages.length > 0,
                         onPassages: passages => this.setMessageSources(assistantMessageId, sessionId, [...localPassages, ...passages]),
                         generation: this.generation,
+                        workspaceInstructions: this.getWorkspaceById(sessionRecord?.workspaceId)?.pinnedNote || '',
+                        modelContext: this.availableModels.find(m => m.id === activeModelId)?.contextWindow || null,
+                        onContext: info => this.setContextNote(assistantMessageId, sessionId, info),
                         thinkingEnabled: this.thinkingEnabled === true,
                         thinkingSupported: this.selectedModelSupportsThinking(activeModelId),
                         abortSignal: requestAbortController.signal,
@@ -4753,6 +4808,7 @@ function chatApp() {
                 if (targetMessage && targetMessage.role === 'assistant') {
                     targetMessage.content = `Error: ${formattedError}`;
                     targetMessage.rawText = targetMessage.content;
+                    targetMessage.isError = true;
                     targetMessage.isStreaming = false;
                     targetMessage.isTyping = false;
                 } else {
@@ -4760,7 +4816,8 @@ function chatApp() {
                     sessionMessages.push({
                         id: makeId('msg'),
                         role: 'assistant',
-                        content: `Error: ${formattedError}`
+                        content: `Error: ${formattedError}`,
+                        isError: true
                     });
                 }
                 this.saveSessions(sessionId);
@@ -4827,6 +4884,7 @@ function chatApp() {
                 message.isStreaming = false;
                 message.content = `Error: ${event.error}`;
                 message.rawText = message.content;
+                message.isError = true;
                 this.saveSessions(sessionId);
             }
         },
@@ -4842,6 +4900,7 @@ function chatApp() {
 
             message.rawText = finalText;
             message.content = finalText;
+            message.isError = result?.failed === true;
             message.isStreaming = false;
             message.isTyping = false;
             message.finishReason = result?.finishReason || message.finishReason || null;

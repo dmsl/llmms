@@ -2050,6 +2050,10 @@
                                     <!-- Plain content -->
                                     <div class="md-content" x-html="window.safeHtml(message.content)" @click="openCitation($event, message)"
                                         x-effect="message.content; message.sources; message.isStreaming || $nextTick(() => { decorateCodeBlocks($el); linkCitations($el, message.sources); })"></div>
+                                    <div x-show="message.finishReason === 'interrupted'" style="margin-top:4px; font-size:0.68rem; color:#9ca3af;">
+                                        Interrupted before it finished.
+                                    </div>
+                                    <div x-show="message.contextNote" x-text="message.contextNote" style="margin-top:4px; font-size:0.68rem; color:var(--muted);"></div>
                                     <div x-show="message.finishReason === 'stopped'"
                                          style="margin-top:4px; font-size:0.68rem; color:#9ca3af;">
                                         Stopped.
@@ -2108,6 +2112,7 @@
             <!-- OLD VERSION (kept for reference): style="bottom: env(safe-area-inset-bottom, 0px);" -->
             <div id="input-area" class="absolute left-0 right-0 p-4 bottom-0 lg:bottom-0">
                 <div class="mx-auto" :style="workspaceDetailsOpen && getCurrentWorkspace() ? 'max-width:1020px;' : 'max-width:72rem;'">
+                    <div x-cloak x-show="storageError" role="alert" x-text="storageError" style="font-size:0.78rem; color:#c62828; margin-bottom:6px;"></div>
                     <div x-cloak x-show="ragProgress" role="status" x-text="ragProgress" style="font-size:0.78rem; color:var(--accent); margin-bottom:6px;"></div>
                     <div x-cloak x-show="ragNotice" role="status" style="font-size:0.78rem; color:var(--muted); margin-bottom:6px;">
                         <span x-text="ragNotice"></span>
@@ -2923,6 +2928,9 @@
                                 </label>
                                 <label>Maximum reply tokens
                                     <input type="number" min="1" step="1" x-model="generationDraft.maxTokens" @input="generationSaved = false" placeholder="Default">
+                                </label>
+                                <label>Context length (tokens)
+                                    <input type="number" min="1024" step="1" x-model="generationDraft.contextTokens" @input="generationSaved = false" placeholder="Detected">
                                 </label>
                             </div>
                             <button type="button" class="ds-btn ds-btn--solid plain-btn" @click="saveGenerationSettings()" x-text="generationSaved ? 'Saved' : 'Save'"></button>
