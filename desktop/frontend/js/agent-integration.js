@@ -228,15 +228,29 @@ export async function askAgent(
   const hasAvailableTools = Array.isArray(toolSchemas) && toolSchemas.length > 0;
   const normalizedMode = mode === 'agent' ? 'agent' : 'ask';
 
+  const aboutDocuments = Boolean(handlers?.hasPassages) || promptText !== userMessage;
   let messages = buildSteeringPrompts(normalizedMode, toolSchemas);
+  // The general "ask follow-up questions" prompts work against answering from passages.
+  if (aboutDocuments && normalizedMode === 'ask') messages = [];
   if (handlers?.generation?.systemPrompt) {
     messages.push({ role: 'system', content: handlers.generation.systemPrompt });
   }
   // The rule is added only when this message really carries passages.
-  if (handlers?.hasPassages || promptText !== userMessage) {
+  if (aboutDocuments) {
     messages.push({ role: 'system', content: CITATION_RULE });
   }
   messages = messages.concat(await buildMessages(conversationHistory, promptText, images.length ? images : null));
+
+  // Questions about documents go straight to the model, with no web search tools.
+  if (aboutDocuments && (normalizedMode === 'ask' || !modelSupportsTooling || !hasAvailableTools)) {
+    return callLLM(messages, [], model, false, {
+      stream: true,
+      handlers,
+      abortSignal: handlers?.abortSignal || null,
+      thinkingEnabled: handlers?.thinkingEnabled === true,
+      thinkingSupported: handlers?.thinkingSupported === true
+    });
+  }
 
   if (normalizedMode === 'ask' || !modelSupportsTooling || !hasAvailableTools) {
     return runMiniSearchLoop(messages, model, handlers?.typedQuestion || userMessage, {
@@ -1146,7 +1160,7 @@ async function addServerDocumentContext(prompt, documents, chatId, handlers) {
   }));
   if (!passages.length) return prompt;
   onPassages?.(passages);
-  return passagePrompt(`${prompt}${warnings}`, passages);
+  return passagePrompt(`${prompt}${warnings}`, passages, handlers.typedQuestion || prompt);
 }
 
 function fileToBase64(file) {
