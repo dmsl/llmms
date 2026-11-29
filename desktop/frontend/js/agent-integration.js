@@ -243,13 +243,15 @@ export async function askAgent(
 
   // Questions about documents go straight to the model, with no web search tools.
   if (aboutDocuments && (normalizedMode === 'ask' || !modelSupportsTooling || !hasAvailableTools)) {
-    return callLLM(messages, [], model, false, {
+    const response = await callLLM(messages, [], model, false, {
       stream: true,
       handlers,
       abortSignal: handlers?.abortSignal || null,
       thinkingEnabled: handlers?.thinkingEnabled === true,
       thinkingSupported: handlers?.thinkingSupported === true
     });
+    // Never leave a blank reply: say why there is none.
+    return String(response?.text || '').trim() ? response : { ...response, text: extractFinalContent(response) };
   }
 
   if (normalizedMode === 'ask' || !modelSupportsTooling || !hasAvailableTools) {
