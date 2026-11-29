@@ -2,7 +2,7 @@
 <html lang="en" data-theme="light">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <meta name="mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="black">
@@ -71,6 +71,14 @@
                 font-size: 16px;
             }
         }
+
+        [x-cloak] { display: none !important; }
+        .welcome { max-width: 640px; margin: 0 auto; padding: 8vh 4px 24px; text-align: center; color: var(--text); }
+        .welcome h2 { font-size: 1.5rem; font-weight: 600; margin: 0 0 8px; color: var(--text-strong); }
+        .welcome p { margin: 0 0 20px; color: var(--muted); font-size: 0.95rem; }
+        .welcome-prompts { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+        .welcome-prompts button { min-height: 44px; padding: 8px 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-elevated); color: var(--text); font-size: 0.875rem; cursor: pointer; }
+        .welcome-prompts button:hover, .welcome-prompts button:focus-visible { border-color: var(--accent); }
 
         .custom-scrollbar::-webkit-scrollbar {
             width: 6px;
@@ -1584,6 +1592,11 @@
                         <i class="fas fa-comments" style="font-size:1.1rem; display:block; margin-bottom:7px; opacity:0.35;"></i>
                         <p style="font-size:0.72rem; letter-spacing:0.08em;">No chats here</p>
                     </div>
+
+                    <button type="button" x-cloak x-show="!allChatsCollapsed && sessions.length > 0" @click="openClearChatsModal()"
+                        style="display:block; margin:16px auto 8px; min-height:32px; padding:4px 10px; border:none; background:none; color:var(--muted); font-size:0.75rem; text-decoration:underline; cursor:pointer;">
+                        Clear all chats…
+                    </button>
                 </div>
 
                 <!-- Sidebar Footer -->
@@ -1601,24 +1614,16 @@
                     </button>
 
                     <!-- Utilities -->
-                    <div style="display:grid; grid-template-columns:1fr 1fr; gap:6px;">
+                    <div style="display:grid; gap:6px;">
                         <button
                             @click="mcpConfigModal.show = true, mcpConfigModal.activeTab = 'llm', mcpConfigModal.loadServers(), mcpConfigModal.loadTools()"
                             class="ds-btn"
                             data-tour="settings-button"
-                            style="display:inline-flex; align-items:center; justify-content:center; gap:6px; padding:8px; border-radius:var(--radius); border:1px solid color-mix(in srgb, var(--border) 92%, transparent); color:var(--text); background:rgba(106,66,194,0.05); font-size:0.65rem; font-family:var(--font-body); letter-spacing:0.18em; text-transform:uppercase; cursor:pointer; transition:background 0.18s, border-color 0.18s;"
+                            style="display:inline-flex; align-items:center; justify-content:center; gap:6px; padding:8px; border-radius:var(--radius); border:1px solid color-mix(in srgb, var(--border) 92%, transparent); color:var(--text); background:rgba(106,66,194,0.05); font-size:0.8rem; font-family:var(--font-body); letter-spacing:normal; text-transform:none; cursor:pointer; transition:background 0.18s, border-color 0.18s;"
                             onmouseover="this.style.background='rgba(106,66,194,0.12)'"
                             onmouseout="this.style.background='rgba(106,66,194,0.05)'"
                             title="Configure MCP servers">
                             <i class="fas fa-gear"></i> Settings
-                        </button>
-                        <button
-                            @click="openClearChatsModal()"
-                            style="display:inline-flex; align-items:center; justify-content:center; gap:6px; padding:8px; border-radius:var(--radius); border:1px solid rgba(255,45,45,0.35); color:#ff2d2d; background:rgba(255,45,45,0.06); font-size:0.65rem; font-family:var(--font-body); letter-spacing:0.18em; text-transform:uppercase; cursor:pointer; transition:background 0.18s, border-color 0.18s;"
-                            onmouseover="this.style.background='rgba(255,45,45,0.14)'"
-                            onmouseout="this.style.background='rgba(255,45,45,0.06)'"
-                            title="Clear all sessions">
-                            <i class="fas fa-trash-alt"></i> Clear
                         </button>
                     </div>
                 </div>
@@ -1867,6 +1872,16 @@
                  @wheel.passive="handleChatWheel($event)"
                  x-show="!(workspaceDetailsOpen && getCurrentWorkspace())"
                  style="background:var(--bg); padding:72px 24px 0;">
+                <div x-cloak x-show="messages.length === 0" class="welcome">
+                    <h2>How can I help?</h2>
+                    <p>Ask a question, or attach a PDF or text file and ask about it.</p>
+                    <div class="welcome-prompts">
+                        <template x-for="prompt in ['Explain a difficult idea in simple terms', 'Help me draft a polite email', 'Review my code and suggest improvements']" :key="prompt">
+                            <button type="button" x-text="prompt"
+                                @click="userInput = prompt; $nextTick(() => document.querySelector('#input-area textarea').focus())"></button>
+                        </template>
+                    </div>
+                </div>
                 <div id="messages-container" style="max-width:820px; margin:0 auto; display:flex; flex-direction:column; gap:8px;">
                     <template x-for="message in messages" :key="message.id">
                         <div class="message-animate"
@@ -1939,6 +1954,10 @@
             <!-- OLD VERSION (kept for reference): style="bottom: env(safe-area-inset-bottom, 0px);" -->
             <div id="input-area" class="absolute left-0 right-0 p-4 bottom-0 lg:bottom-0">
                 <div class="mx-auto" :style="workspaceDetailsOpen && getCurrentWorkspace() ? 'max-width:1020px;' : 'max-width:72rem;'">
+                    <div x-cloak x-show="uploadedFiles.length > 0" role="status" style="font-size:0.78rem; color:var(--muted); margin-bottom:6px;"
+                        x-text="localRagEnabled
+                            ? 'Privacy on: files are read in your browser. Your question and matching excerpts go to your chosen model.'
+                            : 'Privacy off: documents are uploaded to the ChatUCY server for search, and matching excerpts go to your chosen model.'"></div>
                     <!-- File info display -->
                     <div x-show="uploadedFiles.length > 0" class="custom-scrollbar" style="margin-bottom:8px; overflow-x:auto; overflow-y:hidden; padding-bottom:2px; white-space:nowrap;">
                         <div style="display:flex; flex-wrap:nowrap; align-items:stretch; gap:8px; width:max-content; min-width:100%;">
@@ -1987,7 +2006,7 @@
                                     <button
                                         @click="open = !open"
                                         class="ds-btn"
-                                        style="font-size:0.7rem; padding:6px 12px; border-color:var(--accent); color:var(--accent); gap:6px;">
+                                        style="font-size:0.8rem; padding:6px 12px; border-color:var(--accent); color:var(--accent); gap:6px; text-transform:none; letter-spacing:normal;">
                                         <span x-text="getSelectedModelName()"></span>
                                         <i class="fas fa-chevron-down" style="font-size:0.6rem;"></i>
                                     </button>
@@ -2033,8 +2052,8 @@
                                     @click="toggleThinking()"
                                     type="button"
                                     :style="thinkingEnabled
-                                        ? 'display:inline-flex; align-items:center; gap:8px; min-height:36px; min-width:0; max-width:100%; padding:0 10px; border-radius:var(--radius); border:1px solid var(--accent); background:rgba(106,66,194,0.08); color:var(--accent); font-size:0.65rem; letter-spacing:0.18em; text-transform:uppercase; font-family:var(--font-body); cursor:pointer; transition:border-color 0.18s, background 0.18s, color 0.18s; flex-shrink:1;'
-                                        : 'display:inline-flex; align-items:center; gap:8px; min-height:36px; min-width:0; max-width:100%; padding:0 10px; border-radius:var(--radius); border:1px solid var(--border); background:transparent; color:var(--muted); font-size:0.65rem; letter-spacing:0.18em; text-transform:uppercase; font-family:var(--font-body); cursor:pointer; transition:border-color 0.18s, background 0.18s, color 0.18s; flex-shrink:1;'"
+                                        ? 'display:inline-flex; align-items:center; gap:8px; min-height:36px; min-width:0; max-width:100%; padding:0 10px; border-radius:var(--radius); border:1px solid var(--accent); background:rgba(106,66,194,0.08); color:var(--accent); font-size:0.8rem; letter-spacing:normal; text-transform:none; font-family:var(--font-body); cursor:pointer; transition:border-color 0.18s, background 0.18s, color 0.18s; flex-shrink:1;'
+                                        : 'display:inline-flex; align-items:center; gap:8px; min-height:36px; min-width:0; max-width:100%; padding:0 10px; border-radius:var(--radius); border:1px solid var(--border); background:transparent; color:var(--muted); font-size:0.8rem; letter-spacing:normal; text-transform:none; font-family:var(--font-body); cursor:pointer; transition:border-color 0.18s, background 0.18s, color 0.18s; flex-shrink:1;'"
                                     :title="thinkingEnabled ? 'Thinking is enabled for this model.' : 'Thinking is disabled for this model.'">
                                     <i class="fas fa-brain" style="font-size:0.65rem;"></i>
                                     <span style="min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" x-text="thinkingToggleLabel()"></span>
@@ -2044,8 +2063,8 @@
                                     @click="toggleLocalRagEnabled()"
                                     type="button"
                                     :style="localRagEnabled
-                                        ? 'display:inline-flex; align-items:center; gap:8px; min-height:36px; min-width:0; max-width:100%; padding:0 10px; border-radius:var(--radius); border:1px solid var(--accent); background:rgba(106,66,194,0.08); color:var(--accent); font-size:0.65rem; letter-spacing:0.18em; text-transform:uppercase; font-family:var(--font-body); cursor:pointer; transition:border-color 0.18s, background 0.18s, color 0.18s; flex-shrink:1;'
-                                        : 'display:inline-flex; align-items:center; gap:8px; min-height:36px; min-width:0; max-width:100%; padding:0 10px; border-radius:var(--radius); border:1px solid var(--border); background:transparent; color:var(--muted); font-size:0.65rem; letter-spacing:0.18em; text-transform:uppercase; font-family:var(--font-body); cursor:pointer; transition:border-color 0.18s, background 0.18s, color 0.18s; flex-shrink:1;'"
+                                        ? 'display:inline-flex; align-items:center; gap:8px; min-height:36px; min-width:0; max-width:100%; padding:0 10px; border-radius:var(--radius); border:1px solid var(--accent); background:rgba(106,66,194,0.08); color:var(--accent); font-size:0.8rem; letter-spacing:normal; text-transform:none; font-family:var(--font-body); cursor:pointer; transition:border-color 0.18s, background 0.18s, color 0.18s; flex-shrink:1;'
+                                        : 'display:inline-flex; align-items:center; gap:8px; min-height:36px; min-width:0; max-width:100%; padding:0 10px; border-radius:var(--radius); border:1px solid var(--border); background:transparent; color:var(--muted); font-size:0.8rem; letter-spacing:normal; text-transform:none; font-family:var(--font-body); cursor:pointer; transition:border-color 0.18s, background 0.18s, color 0.18s; flex-shrink:1;'"
                                     :title="localRagEnabled ? 'Private document store enabled' : 'Private document store disabled'">
                                     <i class="fas fa-database" style="font-size:0.8rem;"></i>
                                     <span style="min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" x-text="localRagEnabled ? 'Privacy On' : 'Privacy Off'"></span>
