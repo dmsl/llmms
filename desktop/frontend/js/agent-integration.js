@@ -609,7 +609,10 @@ async function trimToContext(systemMessages, built, model, handlers, toolSchemas
     summarized = Math.min(summary.count, fitted.dropped);
   }
   const systemTokens = systemMessages.reduce((sum, message) => sum + messageTokens(message), extra);
-  handlers?.onContext?.({ limit, reserve, systemTokens, dropped: fitted.dropped - summarized, summarized });
+  const toolTokens = toolSchemas?.length ? estimateTokens(JSON.stringify(toolSchemas)) : 0;
+  // Tool definitions travel with every request; say so when they cannot fit.
+  const toolsOverflow = toolTokens > 0 && fixedTokens + reserve > limit;
+  handlers?.onContext?.({ limit, reserve, systemTokens, dropped: fitted.dropped - summarized, summarized, toolTokens, toolsOverflow });
   // Ids are for our bookkeeping; providers do not accept unknown fields.
   return [...notes, ...fitted.messages.map(({ role, content }) => ({ role, content })), current];
 }

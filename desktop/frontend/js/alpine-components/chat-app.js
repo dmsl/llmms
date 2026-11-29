@@ -4325,13 +4325,18 @@ function chatApp() {
             this.contextBudgets[sessionId] = info;
             const message = this.getMessageById(messageId, sessionId);
             if (!message) return;
-            const { dropped, summarized, limit } = info;
+            const { dropped, summarized, limit, toolTokens, toolsOverflow } = info;
             const count = number => `${number} earlier message${number === 1 ? '' : 's'}`;
             const parts = [];
             if (summarized) parts.push(`${count(summarized)} sent as a summary`);
             if (dropped) parts.push(`${count(dropped)} left out`);
-            if (!parts.length) return;
-            message.contextNote = `${parts.join(', ')} to fit this model (about ${limit.toLocaleString()} tokens).`;
+            const notes = [];
+            if (parts.length) notes.push(`${parts.join(', ')} to fit this model (about ${limit.toLocaleString()} tokens).`);
+            if (toolsOverflow) {
+                notes.push(`Tool definitions take about ${toolTokens.toLocaleString()} of this model's ${limit.toLocaleString()} tokens, leaving too little room. If answers are wrong or empty, turn some tools off in Settings, MCP servers, or use a model with a larger context.`);
+            }
+            if (!notes.length) return;
+            message.contextNote = notes.join(' ');
             if (summarized) message.usedSummary = true;
         },
 
