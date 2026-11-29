@@ -131,6 +131,7 @@ import {
 } from '../workspace-file-store.js';
 import { extractImageTextWithOcr } from './image-ocr.js';
 import { formatEvidenceContext } from '../searchProviders.js';
+import { decorateCodeBlocks, formatMessageTime, messagePlainText } from '../message-tools.js';
 
 window.askAgent = askAgent;
 
@@ -4314,6 +4315,65 @@ function chatApp() {
             return name;
         },
         
+        formatMessageTime,
+        decorateCodeBlocks,
+        copiedMessageId: null,
+
+        async copyMessage(message) {
+            await navigator.clipboard.writeText(messagePlainText(message));
+            this.copiedMessageId = message.id;
+            setTimeout(() => {
+                if (this.copiedMessageId === message.id) this.copiedMessageId = null;
+            }, 1800);
+        },
+
+        // Only the latest reply can be regenerated. An attached image is not kept,
+        // so a reply about one cannot be asked again.
+        canRegenerate(message) {
+            const last = this.messages[this.messages.length - 1];
+            if (message.role !== 'assistant' || last?.id !== message.id) return false;
+            if (this.hasActiveResponse() || this.uploadedFiles.length > 0) return false;
+            const question = this.messages.findLast(m => m.role === 'user');
+            return !!question && !question.hasImage;
+        },
+
+        async regenerateReply(message) {
+            if (!this.canRegenerate(message)) return;
+            const index = this.messages.map(m => m.role).lastIndexOf('user');
+            await this.resendFrom(index, this.messages[index].content);
+        },
+
+        // Drop the message at `index` and everything after it, then send `text`.
+        async resendFrom(index, text) {
+            const draft = this.userInput;
+            this.messages.splice(index);
+            this.userInput = text;
+            // sendMessage reads the input before its first await, so the draft can return.
+            const sending = this.sendMessage();
+            this.userInput = draft;
+            await sending;
+        },
+
+        handleShortcut(event) {
+            if (event.isComposing || this.onboarding.open) return;
+            const command = (event.ctrlKey || event.metaKey) && event.shiftKey;
+            const key = event.key.toLowerCase();
+            const typing = event.target.closest?.('input, textarea, select, [contenteditable]');
+
+            if (command && key === 'o') {
+                event.preventDefault();
+                this.newChat();
+            } else if (command && key === 's') {
+                event.preventDefault();
+                this.sidebarOpen = !this.sidebarOpen;
+            } else if (key === 'escape' && this.hasActiveResponse()) {
+                this.stopCurrentSessionResponses(this.currentSession, 'Stopped.');
+            } else if (key === '/' && !typing && !event.ctrlKey && !event.metaKey) {
+                event.preventDefault();
+                document.querySelector('#input-area textarea')?.focus();
+            }
+        },
+
         handleEnter(event) {
             if (!event.shiftKey) {
                 this.sendMessage();
@@ -4432,7 +4492,9 @@ function chatApp() {
             const userMessage = {
                 id: makeId('msg'),
                 role: 'user',
-                content: this.userInput.trim()
+                content: this.userInput.trim(),
+                createdAt: new Date().toISOString(),
+                hasImage: this.uploadedFiles.some(entry => entry?.file?.type?.startsWith('image/'))
             };
             
             const sessionMessages = this.getSessionMessages(sessionId);
@@ -4471,6 +4533,7 @@ function chatApp() {
                     role: 'assistant',
                     content: '<div class="typing-indicator"><span></span><span></span><span></span></div>',
                     model: activeModelId,
+                    createdAt: new Date().toISOString(),
                     providerLabel: this.availableModels.find(m => m.id === activeModelId)?.providerLabel || '',
                     showModelInfo: showModelInfo,
                     requestId,
@@ -4905,40 +4968,7 @@ function chatApp() {
                     if (sessionId !== this.currentSession) {
                         return;
                     }
-                    // Inject copy buttons into code blocks after DOM updates
-                    this.$nextTick(() => {
-                        const container = document.getElementById('messages-container');
-                        if (!container) return;
-                        renderMath(container);
-                        container.querySelectorAll('.md-content pre:not([data-copy-added])').forEach(pre => {
-                            pre.setAttribute('data-copy-added', '1');
-                            const btn = document.createElement('button');
-                            btn.className = 'md-copy-btn';
-                            btn.title = 'Copy code';
-                            const setCopyButtonIcon = (button, iconClass) => {
-                                button.replaceChildren();
-                                const icon = document.createElement('i');
-                                icon.className = iconClass;
-                                button.appendChild(icon);
-                            };
-                            setCopyButtonIcon(btn, 'fas fa-copy');
-                            btn.addEventListener('click', () => {
-                                const code = pre.querySelector('code');
-                                navigator.clipboard.writeText(code ? code.innerText : pre.innerText).then(() => {
-                                    setCopyButtonIcon(btn, 'fas fa-check');
-                                    btn.style.background = 'var(--accent)';
-                                    btn.style.color = '#fff';
-                                    const timerMgr = getTimerManager('chat-app-copy-btn');
-                                    timerMgr.schedule(() => {
-                                        setCopyButtonIcon(btn, 'fas fa-copy');
-                                        btn.style.background = '';
-                                        btn.style.color = '';
-                                    }, 1800);
-                                });
-                            });
-                            pre.appendChild(btn);
-                        });
-                    });
+                    this.$nextTick(() => renderMath(document.getElementById('messages-container')));
                 } catch (parseError) {
                     console.error('[ChatApp] Markdown parsing error:', parseError);
                     // Keep the raw content if parsing fails

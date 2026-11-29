@@ -47,6 +47,7 @@
     <!-- Marked.js for Markdown parsing -->
     <script src="../vendor/dompurify/purify.min.js"></script>
     <script src="../js/safe-html.js"></script>
+    <script src="../vendor/highlight/highlight.min.js"></script>
     <script src="../vendor/marked/marked.umd.js"></script>
 
     <!-- KaTeX for inline and display equations -->
@@ -73,6 +74,21 @@
         }
 
         [x-cloak] { display: none !important; }
+        .message-actions { display: flex; align-items: center; gap: 2px; margin-top: 2px; color: var(--muted); font-size: 0.72rem; }
+        .message-actions button { width: 32px; height: 32px; border: none; border-radius: 6px; background: none; color: var(--muted); cursor: pointer; }
+        .message-actions button:hover, .message-actions button:focus-visible { color: var(--accent); background: rgba(106, 66, 194, 0.08); }
+        .message-actions span { margin-left: 6px; }
+
+        /* Code colours follow the theme through the same variables as the page */
+        .md-content .hljs { background: transparent; padding: 0; }
+        .md-content .hljs-comment, .md-content .hljs-quote { color: var(--muted); font-style: italic; }
+        .md-content .hljs-keyword, .md-content .hljs-selector-tag, .md-content .hljs-literal { color: var(--code-keyword); }
+        .md-content .hljs-string, .md-content .hljs-attr, .md-content .hljs-regexp { color: var(--code-string); }
+        .md-content .hljs-number, .md-content .hljs-built_in, .md-content .hljs-type { color: var(--code-number); }
+        .md-content .hljs-title, .md-content .hljs-section, .md-content .hljs-name { color: var(--code-title); }
+        :root { --code-keyword: #8b2fc9; --code-string: #1a7f37; --code-number: #a35200; --code-title: #0757b8; }
+        [data-theme="dark"] { --code-keyword: #d2a8ff; --code-string: #7ee787; --code-number: #ffb86b; --code-title: #79c0ff; }
+
         .welcome { max-width: 640px; margin: 0 auto; padding: 8vh 4px 24px; text-align: center; color: var(--text); }
         .welcome h2 { font-size: 1.5rem; font-weight: 600; margin: 0 0 8px; color: var(--text-strong); }
         .welcome p { margin: 0 0 20px; color: var(--muted); font-size: 0.95rem; }
@@ -1206,7 +1222,7 @@
     </style>
 </head>
 
-<body class="h-screen overflow-hidden font-sans antialiased" x-data="chatApp()" style="background:var(--bg); color:var(--text); height:var(--chat-vh); min-height:var(--chat-vh);">
+<body class="h-screen overflow-hidden font-sans antialiased" x-data="chatApp()" @keydown.window="handleShortcut($event)" style="background:var(--bg); color:var(--text); height:var(--chat-vh); min-height:var(--chat-vh);">
     <!-- Mobile Overlay -->
     <div 
         x-show="sidebarOpen"
@@ -1910,10 +1926,20 @@
                                         <span style="font-size:0.6rem; letter-spacing:0.16em; text-transform:uppercase; color:var(--muted);" x-text="message.model"></span>
                                     </div>
                                     <!-- Plain content -->
-                                    <div class="md-content" x-html="window.safeHtml(message.content)"></div>
+                                    <div class="md-content" x-html="window.safeHtml(message.content)"
+                                        x-effect="message.content; message.isStreaming || $nextTick(() => decorateCodeBlocks($el))"></div>
                                     <div x-show="message.finishReason === 'stopped'"
                                          style="margin-top:4px; font-size:0.68rem; color:#9ca3af;">
                                         Stopped.
+                                    </div>
+                                    <div class="message-actions" x-show="!message.isStreaming">
+                                        <button type="button" @click="copyMessage(message)" title="Copy reply" aria-label="Copy reply">
+                                            <i :class="copiedMessageId === message.id ? 'fas fa-check' : 'fas fa-copy'"></i>
+                                        </button>
+                                        <button type="button" x-show="canRegenerate(message)" @click="regenerateReply(message)" title="Regenerate reply" aria-label="Regenerate reply">
+                                            <i class="fas fa-rotate-right"></i>
+                                        </button>
+                                        <span x-text="formatMessageTime(message.createdAt)"></span>
                                     </div>
                                 </div>
                             </template>
