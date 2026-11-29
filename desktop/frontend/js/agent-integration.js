@@ -228,6 +228,9 @@ export async function askAgent(
   const normalizedMode = mode === 'agent' ? 'agent' : 'ask';
 
   let messages = buildSteeringPrompts(normalizedMode, toolSchemas);
+  if (handlers?.chatSettings?.systemPrompt) {
+    messages.push({ role: 'system', content: handlers.chatSettings.systemPrompt });
+  }
   messages = messages.concat(await buildMessages(conversationHistory, promptText, images.length ? images : null));
 
   if (normalizedMode === 'ask' || !modelSupportsTooling || !hasAvailableTools) {
@@ -590,7 +593,8 @@ async function callLLM(messages, toolSchemas, model, allowTools = false, options
         toolSchemas: allowTools ? normalizedTools : [],
         allowTools,
         stream: !!options.stream,
-        temperature: 0.7,
+        temperature: options.handlers?.chatSettings?.temperature,
+        maxTokens: options.handlers?.chatSettings?.maxTokens,
         signal: options.abortSignal || null,
         thinkingEnabled: options.thinkingEnabled === true,
         thinkingSupported: options.thinkingSupported === true

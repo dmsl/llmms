@@ -1168,6 +1168,11 @@ function buildOllamaPayload(request) {
     stream: !!request.stream
   };
 
+  const options = {};
+  if (request.temperature !== undefined) options.temperature = request.temperature;
+  if (request.maxTokens) options.num_predict = request.maxTokens;
+  if (Object.keys(options).length) payload.options = options;
+
   if (request.thinkingSupported === true) {
     const modelId = String(request.model || '').toLowerCase();
     payload.think = modelId.includes('gpt-oss')
@@ -1198,6 +1203,11 @@ function buildAnthropicPayload(request) {
     stream: !!request.stream,
     max_tokens: request.maxTokens || 2048
   };
+
+  // Anthropic accepts 0 to 1 only.
+  if (request.temperature !== undefined) {
+    payload.temperature = Math.min(1, request.temperature);
+  }
 
   if (request.allowTools && Array.isArray(request.toolSchemas) && request.toolSchemas.length > 0) {
     payload.tools = request.toolSchemas.map(tool => ({

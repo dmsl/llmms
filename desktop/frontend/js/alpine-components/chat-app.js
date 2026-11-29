@@ -132,6 +132,7 @@ import {
 import { extractImageTextWithOcr } from './image-ocr.js';
 import { formatEvidenceContext } from '../searchProviders.js';
 import { decorateCodeBlocks, formatMessageTime, messagePlainText } from '../message-tools.js';
+import { chatExtras } from './chat-extras.js';
 
 window.askAgent = askAgent;
 
@@ -991,7 +992,7 @@ function chatApp() {
             
             // Auto-resize textarea
             this.$watch('userInput', () => {
-                const textarea = document.querySelector('textarea');
+                const textarea = document.querySelector('#input-area textarea');
                 if (textarea) {
                     textarea.style.height = 'auto';
                     textarea.style.height = Math.min(textarea.scrollHeight, 128) + 'px';
@@ -2607,7 +2608,8 @@ function chatApp() {
                     : !!defaultPrivateStoreEnabled,
                 createdAt: s.createdAt || new Date().toISOString(),
                 updatedAt: s.updatedAt || new Date().toISOString(),
-                modelOverride: s.modelOverride || null
+                modelOverride: s.modelOverride || null,
+                settings: s.settings || null
             }));
         },
 
@@ -4315,6 +4317,7 @@ function chatApp() {
             return name;
         },
         
+        ...chatExtras(makeId),
         formatMessageTime,
         decorateCodeBlocks,
         copiedMessageId: null,
@@ -4366,6 +4369,8 @@ function chatApp() {
             } else if (command && key === 's') {
                 event.preventDefault();
                 this.sidebarOpen = !this.sidebarOpen;
+            } else if (key === 'escape' && this.chatSettingsOpen) {
+                this.chatSettingsOpen = false;
             } else if (key === 'escape' && this.hasActiveResponse()) {
                 this.stopCurrentSessionResponses(this.currentSession, 'Stopped.');
             } else if (key === '/' && !typing && !event.ctrlKey && !event.metaKey) {
@@ -4375,7 +4380,11 @@ function chatApp() {
         },
 
         handleEnter(event) {
-            if (!event.shiftKey) {
+            if (event.shiftKey) return;
+            const prompts = this.matchingPrompts();
+            if (prompts.length) {
+                this.usePrompt(prompts[this.promptMenuIndex] || prompts[0]);
+            } else {
                 this.sendMessage();
             }
         },
@@ -4733,6 +4742,7 @@ function chatApp() {
                         serverRagAllowed: !privacyOn,
                         // Only the typed question goes to server search, never local excerpts.
                         retrievalQuery: query,
+                        chatSettings: this.getSessionById(sessionId)?.settings || null,
                         thinkingEnabled: this.thinkingEnabled === true,
                         thinkingSupported: this.selectedModelSupportsThinking(activeModelId),
                         abortSignal: requestAbortController.signal,

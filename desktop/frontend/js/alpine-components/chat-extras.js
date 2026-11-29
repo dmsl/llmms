@@ -1,0 +1,205 @@
+// Editing, forking, per-chat settings, saved prompts and voice for the chat page.
+// These are merged into the chatApp() component, so `this` is the component.
+import { messagePlainText } from '../message-tools.js';
+
+const SAVED_PROMPTS_KEY = 'chatucy_saved_prompts';
+const VOICE_CONSENT_KEY = 'chatucy_voice_consent';
+
+function readSavedPrompts() {
+    try {
+        const prompts = JSON.parse(localStorage.getItem(SAVED_PROMPTS_KEY) || '[]');
+        return Array.isArray(prompts) ? prompts : [];
+    } catch {
+        return [];
+    }
+}
+
+// An empty field means "use the provider's default", so it is not stored.
+function toOptionalNumber(value, min, max) {
+    if (value === '' || value === null || value === undefined) return undefined;
+    const number = Number(value);
+    return Number.isFinite(number) ? Math.min(max, Math.max(min, number)) : undefined;
+}
+
+export function chatExtras(makeId) {
+    return {
+        // ---- Edit and fork ----
+        editingMessageId: null,
+        editingText: '',
+
+        canEdit(message) {
+            return message.role === 'user' && !message.hasImage
+                && !this.hasActiveResponse() && this.uploadedFiles.length === 0;
+        },
+
+        startEdit(message) {
+            this.editingMessageId = message.id;
+            this.editingText = message.content;
+        },
+
+        cancelEdit() {
+            this.editingMessageId = null;
+            this.editingText = '';
+        },
+
+        async submitEdit(message) {
+            const text = this.editingText.trim();
+            const index = this.messages.findIndex(m => m.id === message.id);
+            if (!text || index < 0 || !this.canEdit(message)) return;
+            this.cancelEdit();
+            await this.resendFrom(index, text);
+        },
+
+        // Copy the chat up to this message into a new chat.
+        forkChat(message) {
+            const source = this.getCurrentSessionRecord();
+            const index = this.messages.findIndex(m => m.id === message.id);
+            if (!source || index < 0) return;
+            const copy = JSON.parse(JSON.stringify({ ...source, messages: this.messages.slice(0, index + 1) }));
+            const now = new Date().toISOString();
+            const fork = { ...copy, id: makeId('chat'), name: `Fork: ${source.name}`, createdAt: now, updatedAt: now };
+            this.sessions.unshift(fork);
+            this.selectSession(fork.id);
+            this.saveSessions();
+        },
+
+        // ---- Per-chat settings ----
+        chatSettingsOpen: false,
+        chatSettingsDraft: { systemPrompt: '', temperature: '', maxTokens: '' },
+
+        openChatSettings() {
+            const settings = this.getCurrentSessionRecord()?.settings || {};
+            this.chatSettingsDraft = {
+                systemPrompt: settings.systemPrompt || '',
+                temperature: settings.temperature ?? '',
+                maxTokens: settings.maxTokens ?? ''
+            };
+            this.chatSettingsOpen = true;
+        },
+
+        saveChatSettings() {
+            if (!this.getCurrentSessionRecord()) this.newChat();
+            const session = this.getCurrentSessionRecord();
+            const draft = this.chatSettingsDraft;
+            session.settings = {
+                systemPrompt: draft.systemPrompt.trim(),
+                temperature: toOptionalNumber(draft.temperature, 0, 2),
+                maxTokens: toOptionalNumber(draft.maxTokens, 1, 200000)
+            };
+            session.updatedAt = new Date().toISOString();
+            this.persistAppState();
+            this.chatSettingsOpen = false;
+        },
+
+        hasChatSettings() {
+            const settings = this.getCurrentSessionRecord()?.settings || {};
+            return Boolean(settings.systemPrompt) || settings.temperature !== undefined || settings.maxTokens !== undefined;
+        },
+
+        // ---- Saved prompts, inserted by typing "/" ----
+        savedPrompts: readSavedPrompts(),
+        newPrompt: { name: '', text: '' },
+        promptMenuIndex: 0,
+        promptMenuDismissed: false,
+
+        matchingPrompts() {
+            const input = this.userInput;
+            if (this.promptMenuDismissed || !input.startsWith('/') || input.includes('\n')) return [];
+            const query = input.slice(1).toLowerCase();
+            return this.savedPrompts.filter(prompt => prompt.name.toLowerCase().includes(query));
+        },
+
+        usePrompt(prompt) {
+            if (!prompt) return;
+            this.userInput = prompt.text;
+            this.promptMenuIndex = 0;
+            this.$nextTick(() => document.querySelector('#input-area textarea')?.focus());
+        },
+
+        handlePromptKeys(event) {
+            const matches = this.matchingPrompts();
+            if (!matches.length) return;
+            if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+                event.preventDefault();
+                const step = event.key === 'ArrowDown' ? 1 : -1;
+                this.promptMenuIndex = (this.promptMenuIndex + step + matches.length) % matches.length;
+            } else if (event.key === 'Escape') {
+                event.preventDefault();
+                event.stopPropagation();
+                this.promptMenuDismissed = true;
+            }
+        },
+
+        persistSavedPrompts() {
+            localStorage.setItem(SAVED_PROMPTS_KEY, JSON.stringify(this.savedPrompts));
+        },
+
+        addSavedPrompt() {
+            const name = this.newPrompt.name.trim();
+            const text = this.newPrompt.text.trim();
+            if (!name || !text) return;
+            this.savedPrompts.push({ id: makeId('prompt'), name, text });
+            this.newPrompt = { name: '', text: '' };
+            this.persistSavedPrompts();
+        },
+
+        deleteSavedPrompt(id) {
+            this.savedPrompts = this.savedPrompts.filter(prompt => prompt.id !== id);
+            this.persistSavedPrompts();
+        },
+
+        // ---- Voice ----
+        speakingMessageId: null,
+        listening: false,
+        recognition: null,
+        canSpeak: 'speechSynthesis' in window,
+        canListen: 'SpeechRecognition' in window || 'webkitSpeechRecognition' in window,
+
+        toggleReadAloud(message) {
+            const stopping = this.speakingMessageId === message.id;
+            window.speechSynthesis.cancel();
+            this.speakingMessageId = null;
+            if (stopping) return;
+            // Code is not worth hearing; drop fenced blocks and markdown marks.
+            const text = messagePlainText(message).replace(/```[\s\S]*?```/g, ' ').replace(/[*_#`>|]/g, '');
+            const utterance = new SpeechSynthesisUtterance(text);
+            const done = () => {
+                if (this.speakingMessageId === message.id) this.speakingMessageId = null;
+            };
+            utterance.onend = done;
+            utterance.onerror = done;
+            this.speakingMessageId = message.id;
+            window.speechSynthesis.speak(utterance);
+        },
+
+        toggleVoiceInput() {
+            if (this.listening) {
+                this.recognition?.stop();
+                return;
+            }
+            // Some browsers send the audio to their vendor, so ask once.
+            if (!localStorage.getItem(VOICE_CONSENT_KEY)) {
+                const accepted = window.confirm('Voice typing uses your browser\'s speech service. Some browsers send the audio to their maker (for example Google) to turn it into text. Continue?');
+                if (!accepted) return;
+                localStorage.setItem(VOICE_CONSENT_KEY, '1');
+            }
+            const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+            const recognition = new Recognition();
+            const before = this.userInput ? `${this.userInput.trimEnd()} ` : '';
+            recognition.interimResults = true;
+            recognition.continuous = true;
+            recognition.onresult = event => {
+                this.userInput = before + Array.from(event.results, result => result[0].transcript).join('');
+            };
+            recognition.onerror = event => {
+                this.localRagStatusText = `Voice typing stopped: ${event.error}`;
+            };
+            recognition.onend = () => {
+                this.listening = false;
+            };
+            this.recognition = recognition;
+            this.listening = true;
+            recognition.start();
+        }
+    };
+}
