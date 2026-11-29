@@ -37,7 +37,7 @@ export async function historyFor(messages, { includeImages = false } = {}) {
             }
         }
         if (!text.trim() && !images.length) continue;
-        history.push({ role: message.role, content: images.length ? [{ type: 'text', text }, ...images] : text });
+        history.push({ id: message.id, role: message.role, content: images.length ? [{ type: 'text', text }, ...images] : text });
     }
     return history;
 }

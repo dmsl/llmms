@@ -7,6 +7,7 @@
 
 import { CITATION_RULE, passagePrompt } from './rag/citations.js';
 import { estimateTokens, fitHistory, messageTokens, replyReserve } from './chat/context.js';
+import { summaryMessage, validSummary } from './chat/summary.js';
 import { resolveContextLimit } from './llm-provider-adapters.js';
 import { getTimerManager } from './utils/timer-manager.js';
 import {
@@ -596,13 +597,44 @@ async function trimToContext(systemMessages, built, model, handlers, toolSchemas
   // The search and tool notes added later need room too.
   const extra = 300 + estimateTokens(JSON.stringify(toolSchemas || []));
   const fixedTokens = [...systemMessages, current].reduce((sum, message) => sum + messageTokens(message), extra);
-  const { messages, dropped } = fitHistory(history, { limit, reserve, fixedTokens });
-  handlers?.onContext?.({ limit, dropped, kept: messages.length });
-  return [...messages, current];
+  let fitted = fitHistory(history, { limit, reserve, fixedTokens });
+  let notes = [];
+  let summarized = 0;
+  // Only when something would be left out does the saved summary take its place.
+  const summary = fitted.dropped ? validSummary(handlers?.summary, history) : null;
+  if (summary) {
+    const note = summaryMessage(summary.text);
+    fitted = fitHistory(history, { limit, reserve, fixedTokens: fixedTokens + messageTokens(note) });
+    notes = [note];
+    summarized = Math.min(summary.count, fitted.dropped);
+  }
+  const systemTokens = systemMessages.reduce((sum, message) => sum + messageTokens(message), extra);
+  handlers?.onContext?.({ limit, reserve, systemTokens, dropped: fitted.dropped - summarized, summarized });
+  // Ids are for our bookkeeping; providers do not accept unknown fields.
+  return [...notes, ...fitted.messages.map(({ role, content }) => ({ role, content })), current];
+}
+
+// One request for a background summary: no tools, no thinking, easy to cancel.
+export async function completeQuietly(model, messages, { maxTokens, signal, thinkingSupported }) {
+  const response = await requestProviderCompletion(getProviderSettings(), {
+    model,
+    messages,
+    toolSchemas: [],
+    allowTools: false,
+    stream: false,
+    temperature: 0.2,
+    maxTokens,
+    signal,
+    thinkingSupported,
+    thinkingEnabled: false
+  }, {});
+  const message = getAssistantMessageFromResponse(response);
+  return stripToolTags(getMessageContentText(message?.content || response?.text || ''));
 }
 
 async function buildMessages(conversationHistory, userMessage, uploadedFile = null) {
   const messages = conversationHistory.map(msg => ({
+    id: msg.id,
     role: msg.role,
     content: msg.content
   }));

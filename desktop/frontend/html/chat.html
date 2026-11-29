@@ -1304,7 +1304,7 @@
         <div class="citation-popup" role="dialog" aria-label="Cited passage" :style="citationPopup.style"
             @click.outside="closeCitation()" @resize.window="closeCitation()">
             <header>
-                <span x-text="`[${citationPopup.n}] ${citationPopup.source}${citationPopup.location ? ', ' + citationPopup.location : ''}`"></span>
+                <span x-text="citationPopup.title || `[${citationPopup.n}] ${citationPopup.source}${citationPopup.location ? ', ' + citationPopup.location : ''}`"></span>
                 <button type="button" @click="closeCitation()" aria-label="Close"><i class="fas fa-times"></i></button>
             </header>
             <p x-text="citationPopup.text"></p>
@@ -2053,7 +2053,10 @@
                                     <div x-show="message.finishReason === 'interrupted'" style="margin-top:4px; font-size:0.68rem; color:#9ca3af;">
                                         Interrupted before it finished.
                                     </div>
-                                    <div x-show="message.contextNote" x-text="message.contextNote" style="margin-top:4px; font-size:0.68rem; color:var(--muted);"></div>
+                                    <div x-show="message.contextNote" style="margin-top:4px; font-size:0.68rem; color:var(--muted);">
+                                        <span x-text="message.contextNote"></span>
+                                        <button type="button" x-show="message.usedSummary" @click.stop="openSummary($event)" style="border:none; background:none; padding:0 4px; color:var(--accent); text-decoration:underline; cursor:pointer; font:inherit;">View summary</button>
+                                    </div>
                                     <div x-show="message.finishReason === 'stopped'"
                                          style="margin-top:4px; font-size:0.68rem; color:#9ca3af;">
                                         Stopped.
@@ -2933,6 +2936,18 @@
                                     <input type="number" min="1024" step="1" x-model="generationDraft.contextTokens" @input="generationSaved = false" placeholder="Detected">
                                 </label>
                             </div>
+                            <label style="display:flex; align-items:center; gap:8px;">
+                                <input type="checkbox" style="display:inline; width:auto; margin:0;" x-model="summarySettings.enabled" @change="saveSummarySettings()">
+                                Summarize long chats in the background
+                            </label>
+                            <label x-show="summarySettings.enabled">Model that writes summaries
+                                <select x-model="summarySettings.model" @change="saveSummarySettings()" style="display:block; width:100%; margin-top:4px; padding:8px 10px; border:1px solid var(--border); border-radius:8px; background:var(--surface-elevated); color:var(--text); font-size:0.82rem;">
+                                    <option value="">The model of the chat</option>
+                                    <template x-for="model in availableModels" :key="model.id">
+                                        <option :value="model.id" x-text="model.id" :selected="summarySettings.model === model.id"></option>
+                                    </template>
+                                </select>
+                            </label>
                             <button type="button" class="ds-btn ds-btn--solid plain-btn" @click="saveGenerationSettings()" x-text="generationSaved ? 'Saved' : 'Save'"></button>
                         </div>
 
