@@ -3,55 +3,35 @@
 // Uses agent-integration.js for consistent LLM interactions across platforms
 
 // --- RAG Lazy Loader (lightweight performance approach) ---
-let ragLoaded = false;
 let ragLoadingPromise = null;
 
-const LOCAL_RAG_ASSET_URLS = {
-    tfjsUrl: new URL('../../vendor/tfjs/tf.min.js', import.meta.url).href,
-    useScriptUrl: new URL('../../vendor/use/universal-sentence-encoder.min.js', import.meta.url).href,
-    useModelUrl: new URL('../../vendor/use/model/model.json', import.meta.url).href,
-    useVocabUrl: new URL('../../vendor/use/model/vocab.json', import.meta.url).href,
+// Libraries that turn office files into text; loaded only when a document is used.
+const DOCUMENT_ASSET_URLS = {
     jszipUrl: new URL('../../vendor/jszip/jszip.min.js', import.meta.url).href,
     xlsxUrl: new URL('../../vendor/xlsx/xlsx.full.min.js', import.meta.url).href,
-    documentParserUrl: new URL('../document-parser.js', import.meta.url).href,
-    ragPolicyUrl: new URL('../browser-rag/rag-policy.js', import.meta.url).href,
-    vectorStoreUrl: new URL('../browser-rag/indexed-db-vector-store.js', import.meta.url).href,
-    retrieverUrl: new URL('../browser-rag/browser-retriever.js', import.meta.url).href,
-    ragWorkerUrl: new URL('../browser-rag/rag-worker.js', import.meta.url).href
+    documentParserUrl: new URL('../document-parser.js', import.meta.url).href
 };
 
-window.RAG_ASSET_URLS = {
-    ...(window.RAG_ASSET_URLS || {}),
-    ...LOCAL_RAG_ASSET_URLS
-};
+const RAG_WORKER_URL = new URL('../rag/rag-worker.js', import.meta.url).href;
+// Raise this when stored passages can no longer be searched by the current code.
+const RAG_INDEX_VERSION = 2;
 
-const DEFAULT_RAG_LIMITS = {
+const RAG_LIMITS = {
     MAX_FILE_SIZE_BYTES: 15 * 1024 * 1024,
     MAX_FILES_PER_WORKSPACE: 15,
-    MAX_CHUNKS_PER_FILE: 200,
-    MAX_CHUNKS_PER_WORKSPACE: 1000,
-    MAX_CHUNKS_GLOBAL: 3000,
-    MAX_EXTRACTED_TEXT_BYTES_PER_FILE: 2 * 1024 * 1024,
-    MAX_ESTIMATED_BYTES_PER_WORKSPACE: 10 * 1024 * 1024,
-    MAX_ESTIMATED_BYTES_GLOBAL: 30 * 1024 * 1024,
+    MAX_CHUNKS_PER_FILE: 3000,
+    MAX_CHUNKS_PER_WORKSPACE: 10000,
+    MAX_CHUNKS_GLOBAL: 20000,
+    MAX_ESTIMATED_BYTES_PER_WORKSPACE: 100 * 1024 * 1024,
+    MAX_ESTIMATED_BYTES_GLOBAL: 250 * 1024 * 1024,
     WARN_THRESHOLD_RATIO: 0.8,
-    ESTIMATED_BYTES_PER_CHUNK: 4096,
-    EMBEDDING_BATCH_SIZE: 8,
-    RETRIEVAL_TOP_K: 10,
-    RETRIEVAL_MAX_PER_FILE: 6,
-    RETRIEVAL_CANDIDATE_LIMIT_PER_SOURCE: 60,
-    HYBRID_MODE: 'balanced',
-    HYBRID_SEMANTIC_WEIGHT: 0.62,
-    HYBRID_LEXICAL_WEIGHT: 0.38,
-    HYBRID_DIVERSITY_LAMBDA: 0.18,
-    HYBRID_CONTEXT_CHAR_BUDGET: 9000
+    RETRIEVAL_TOP_K: 6,
+    RETRIEVAL_MAX_PER_FILE: 4,
+    CONTEXT_CHAR_BUDGET: 9000
 };
 
 function getRagLimits() {
-    return {
-        ...DEFAULT_RAG_LIMITS,
-        ...(window.RAG_LIMITS || {})
-    };
+    return RAG_LIMITS;
 }
 
 function loadScriptOnce(src) {
@@ -67,39 +47,15 @@ function loadScriptOnce(src) {
 }
 
 async function ensureRagLoaded() {
-  if (ragLoaded) return;
-  if (ragLoadingPromise) return ragLoadingPromise;
-
-  ragLoadingPromise = (async () => {
-    console.log('[RAG Loader] Loading RAG dependencies...');
-    
-    // Load TFJS + USE only when needed
-    await loadScriptOnce(LOCAL_RAG_ASSET_URLS.tfjsUrl);
-    await loadScriptOnce(LOCAL_RAG_ASSET_URLS.useScriptUrl);
-    await loadScriptOnce(LOCAL_RAG_ASSET_URLS.jszipUrl);
-    await loadScriptOnce(LOCAL_RAG_ASSET_URLS.xlsxUrl);
-    await loadScriptOnce(LOCAL_RAG_ASSET_URLS.documentParserUrl);
-
-    // Load browser-rag implementation only when needed
-    await loadScriptOnce(LOCAL_RAG_ASSET_URLS.ragPolicyUrl);
-    await loadScriptOnce(LOCAL_RAG_ASSET_URLS.vectorStoreUrl);
-    await loadScriptOnce(LOCAL_RAG_ASSET_URLS.retrieverUrl);
-
-    // Initialize the USE model (downloads ~50MB model shards)
-    console.log('[RAG Loader] Initializing Universal Sentence Encoder model...');
-    if (window.use && !window.ragEmbeddingModel) {
-      window.ragEmbeddingModel = await window.use.load({
-        modelUrl: LOCAL_RAG_ASSET_URLS.useModelUrl,
-        vocabUrl: LOCAL_RAG_ASSET_URLS.useVocabUrl
-      });
-      console.log('[RAG Loader] Model initialized successfully');
-    }
-
-    ragLoaded = true;
-    console.log('[RAG Loader] All RAG dependencies loaded successfully');
-  })();
-
-  return ragLoadingPromise;
+    ragLoadingPromise ??= (async () => {
+        await loadScriptOnce(DOCUMENT_ASSET_URLS.jszipUrl);
+        await loadScriptOnce(DOCUMENT_ASSET_URLS.xlsxUrl);
+        await loadScriptOnce(DOCUMENT_ASSET_URLS.documentParserUrl);
+    })().catch(error => {
+        ragLoadingPromise = null;
+        throw error;
+    });
+    return ragLoadingPromise;
 }
 
 // Import agent integration (handles both web and Electron modes)
@@ -477,6 +433,8 @@ function chatApp() {
         localRagWarmupDone: false,
         localRagWarmupInProgress: false,
         localRagTraceSeq: 0,
+        ragProgress: '',
+        ragNotice: '',
         preparingSend: false,
         get localRagEnabled() {
             // Before the first chat exists, show what that chat will start with.
@@ -996,52 +954,8 @@ function chatApp() {
                 }
             });
             
-            // Watch localRagEnabled and lazy-load RAG dependencies when enabled
-            this.$watch('localRagEnabled', async (enabled) => {
+            this.$watch('localRagEnabled', () => {
                 this.persistLocalRagPrefs();
-                if (enabled) {
-                    if (this.localRagWarmupDone || this.localRagWarmupInProgress) {
-                        return;
-                    }
-                    this.localRagWarmupInProgress = true;
-                    // Show loading indicator
-                    const loadingMsg = {
-                        id: Date.now(),
-                        role: 'system',
-                        content: '🔄 Loading Privacy (downloading ~50MB model shards)...'
-                    };
-                    this.messages.push(loadingMsg);
-                    const loadingIndex = this.messages.length - 1;
-                    
-                    try {
-                        console.log('[ChatApp] Privacy enabled, loading dependencies...');
-                        await ensureRagLoaded();
-                        await this.ensureLocalRetriever();
-                        this.localRagWarmupDone = true;
-                        
-                        // Update loading message to success
-                        this.messages[loadingIndex].content = '✅ Privacy ready! You can now upload documents for context-aware chat.';
-                        console.log('[ChatApp] RAG dependencies loaded successfully');
-                        
-                        // Remove success message after 3 seconds
-                        setTimeout(() => {
-                            const idx = this.messages.findIndex(m => m.id === loadingMsg.id);
-                            if (idx !== -1) this.messages.splice(idx, 1);
-                        }, 3000);
-                    } catch (error) {
-                        console.error('[ChatApp] Failed to load RAG dependencies:', error);
-                        this.localRagEnabled = false;
-                        this.messages[loadingIndex].content = '❌ Failed to load Privacy: ' + error.message;
-                        
-                        // Remove error message after 5 seconds
-                        setTimeout(() => {
-                            const idx = this.messages.findIndex(m => m.id === loadingMsg.id);
-                            if (idx !== -1) this.messages.splice(idx, 1);
-                        }, 5000);
-                    } finally {
-                        this.localRagWarmupInProgress = false;
-                    }
-                }
             });
 
             this.$watch('localRagFileStates', () => {
@@ -1500,7 +1414,12 @@ function chatApp() {
                 this.legacyLocalRagEnabled = typeof parsed.localRagEnabled === 'boolean'
                     ? parsed.localRagEnabled
                     : true;
-                this.localRagFileStates = parsed.localRagFileStates || {};
+                if (parsed.indexVersion === RAG_INDEX_VERSION) {
+                    this.localRagFileStates = parsed.localRagFileStates || {};
+                } else if (Object.keys(parsed.localRagFileStates || {}).length) {
+                    this.localRagFileStates = {};
+                    this.ragNotice = 'Document search was upgraded. Attach your earlier documents again to search them.';
+                }
             } catch (error) {
                 console.warn('[ChatApp] Failed to load Privacy preferences:', error);
             }
@@ -1529,33 +1448,12 @@ function chatApp() {
             try {
                 localStorage.setItem(STORAGE_KEYS.localRagPrefs, JSON.stringify({
                     localRagEnabled: this.getCurrentSessionPrivateStoreEnabled(),
+                    indexVersion: RAG_INDEX_VERSION,
                     localRagFileStates: this.localRagFileStates
                 }));
             } catch (error) {
                 console.warn('[ChatApp] Failed to persist Privacy preferences:', error);
             }
-        },
-
-        async ensureLocalRetriever() {
-            await ensureRagLoaded();
-            if (!window.browserRetriever) {
-                const RetrieverClass = window.BrowserRetriever || (typeof BrowserRetriever !== 'undefined' ? BrowserRetriever : null);
-                if (!RetrieverClass) {
-                    throw new Error('Browser retriever is not available');
-                }
-                window.browserRetriever = new RetrieverClass();
-            }
-            if (!window.browserRetriever?.vectorDB) {
-                throw new Error('indexeddb-unavailable');
-            }
-            if (!window.browserRetriever?.embeddingModel) {
-                try {
-                    await window.browserRetriever.initializeEmbeddingModel();
-                } catch (error) {
-                    throw new Error(`embedding-init-failed: ${error?.message || String(error)}`);
-                }
-            }
-            return window.browserRetriever;
         },
 
         async ensureRagWorker() {
@@ -1569,19 +1467,21 @@ function chatApp() {
             }
 
             if (!this.ragWorker) {
-                this.ragWorker = new Worker(LOCAL_RAG_ASSET_URLS.ragWorkerUrl);
+                this.ragWorker = new Worker(RAG_WORKER_URL, { type: 'module' });
                 this.ragWorker.onmessage = (event) => {
                     const data = event.data || {};
                     const job = this.ragWorkerJobs[data.jobId];
                     if (!job) return;
 
                     if (data.type === 'progress') {
+                        this.showRagProgress(data.progress || {});
                         if (typeof job.onProgress === 'function') {
                             job.onProgress(data.progress || {});
                         }
                         return;
                     }
 
+                    this.ragProgress = '';
                     if (data.type === 'result') {
                         job.resolve(data.result);
                     } else {
@@ -1593,7 +1493,13 @@ function chatApp() {
 
                 this.ragWorker.onerror = (error) => {
                     console.error('[ChatApp] RAG worker error:', error);
-                    this.localRagStatusText = 'Privacy worker error. Check browser console.';
+                    // Fail every waiting task and start a new worker next time.
+                    Object.values(this.ragWorkerJobs).forEach(job => job.reject(new Error('Browser search stopped working')));
+                    this.ragWorkerJobs = {};
+                    this.ragWorker.terminate();
+                    this.ragWorker = null;
+                    this.ragWorkerReady = false;
+                    this.ragProgress = '';
                 };
             }
 
@@ -1638,6 +1544,19 @@ function chatApp() {
             });
 
             return { jobId, promise };
+        },
+
+        async ragTask(type, payload = {}) {
+            const task = await this.postRagWorkerTask(type, payload);
+            return task.promise;
+        },
+
+        showRagProgress({ stage, percent, processedChunks, totalChunks }) {
+            if (stage === 'model') {
+                this.ragProgress = `Preparing document search (first time downloads about 150 MB)… ${percent}%`;
+            } else if (stage === 'index') {
+                this.ragProgress = `Indexing document… ${processedChunks} of ${totalChunks} passages`;
+            }
         },
 
         cancelRagWorkerTask(jobId) {
@@ -1921,15 +1840,14 @@ function chatApp() {
             const workspaceId = ref?.workspaceId ?? this.getCurrentWorkspaceIdForSession(sessionId);
             const chatId = ref?.chatId ?? sessionId;
 
-            await this.ensureLocalRetriever();
-            if (window.browserRetriever?.deleteDocumentsByFilters) {
-                await window.browserRetriever.deleteDocumentsByFilters({
+            await this.ragTask('delete', {
+                filters: {
                     sourceType: ref?.sourceType || 'chatAttachment',
                     workspaceId,
                     chatId,
                     fileId
-                });
-            }
+                }
+            });
 
             session.localDocumentRefs = this.getSessionDocumentRefs(sessionId).filter(item => item?.fileId !== fileId);
             this.removeLocalRagState(fileId);
@@ -1966,15 +1884,14 @@ function chatApp() {
             const ref = this.getWorkspaceDocumentRefs(workspaceId).find(item => item?.fileId === fileId);
             if (!ref) return;
 
-            await this.ensureLocalRetriever();
-            if (window.browserRetriever?.deleteDocumentsByFilters) {
-                await window.browserRetriever.deleteDocumentsByFilters({
+            await this.ragTask('delete', {
+                filters: {
                     sourceType: ref?.sourceType || 'workspaceAttachment',
                     workspaceId,
                     chatId: null,
                     fileId
-                });
-            }
+                }
+            });
 
             workspace.localDocumentRefs = this.getWorkspaceDocumentRefs(workspaceId).filter(item => item?.fileId !== fileId);
             this.removeLocalRagState(fileId);
@@ -1991,18 +1908,7 @@ function chatApp() {
         },
 
         async clearAllPrivateDocumentStores() {
-            await this.ensureLocalRetriever();
-
-            if (window.browserRetriever?.deleteDocumentsByFilters) {
-                await window.browserRetriever.deleteDocumentsByFilters({
-                    sourceType: 'chatAttachment'
-                });
-                await window.browserRetriever.deleteDocumentsByFilters({
-                    sourceType: 'workspaceAttachment'
-                });
-            } else if (window.browserRetriever?.clearAllDocuments) {
-                await window.browserRetriever.clearAllDocuments();
-            }
+            await this.ragTask('clear');
 
             this.sessions = this.sessions.map(session => ({
                 ...session,
@@ -2067,7 +1973,7 @@ function chatApp() {
             ];
 
             if (localContext) {
-                sections.push('', 'Local context:', localContext);
+                sections.push('Cite the numbered passages you use, like [1].', '', 'Passages from the user\'s documents:', localContext);
             }
 
             if (Array.isArray(evidenceBundle?.items) && evidenceBundle.items.length > 0) {
@@ -2187,40 +2093,7 @@ function chatApp() {
                 extractedTextBytes: result.extractedTextBytes || 0,
                 error: ''
             });
-            try {
-                await this.ensureLocalRetriever();
-                if (window.browserRetriever?.vectorDB?.size) {
-                    const localVectorCount = await window.browserRetriever.vectorDB.size();
-                    const scopedVectorCount = window.browserRetriever?.vectorDB?.countByFilter
-                        ? await window.browserRetriever.vectorDB.countByFilter({
-                            sourceType: 'chatAttachment',
-                            workspaceId: scope.workspaceId,
-                            chatId: scope.chatId,
-                            fileId
-                        })
-                        : null;
-                    console.log('[ChatApp] Local vector count after index:', localVectorCount);
-                    this.ragLog('RAG:indexDone', {
-                        sessionId,
-                        fileId,
-                        chunkCount: result.chunkCount || 0,
-                        globalVectorCount: localVectorCount,
-                        scopedVectorCount
-                    });
-                    if (!Number.isFinite(localVectorCount) || localVectorCount <= 0) {
-                        this.localRagStatusText = 'Indexing completed but no vectors found in IndexedDB.';
-                        this.ragLog('RAG:indexeddbWarning', {
-                            sessionId,
-                            fileId,
-                            dbName: window.browserRetriever?.vectorDB?.dbName || 'unknown',
-                            storeName: window.browserRetriever?.vectorDB?.storeName || 'unknown'
-                        });
-                    }
-                }
-            } catch (verifyError) {
-                console.warn('[ChatApp] Could not verify local vector count:', verifyError);
-                this.ragLog('RAG:indexeddbVerifyFail', { sessionId, fileId, error: verifyError?.message || String(verifyError) });
-            }
+            this.ragLog('RAG:indexDone', { sessionId, fileId, chunkCount: result.chunkCount || 0 });
             this.addSessionDocumentRef({
                 fileId,
                 name: file.name,
@@ -2547,28 +2420,23 @@ function chatApp() {
                 expandedQuery: diagnostics.map(d => d?.expandedQuery || null)
             });
 
-            const charBudget = Number(limits.HYBRID_CONTEXT_CHAR_BUDGET || 9000);
+            const charBudget = Number(limits.CONTEXT_CHAR_BUDGET);
             let used = 0;
             const contextParts = [];
             for (const doc of docs) {
-                const src = doc.metadata?.source || 'document';
-                const chunkNo = (doc.metadata?.chunkIndex ?? 0) + 1;
-                const pos = Number(doc.metadata?.docPosition ?? -1);
-                const posLabel = pos >= 0 ? `, Pos: ${Math.round(pos * 100)}%` : '';
-                const section = doc.metadata?.sectionHint ? `, Section: ${doc.metadata.sectionHint}` : '';
-                const block = `[Source: ${src}, Chunk: ${chunkNo}${posLabel}${section}]\n${doc.text}`;
+                const { source, chunkIndex, totalChunks } = doc.metadata;
+                const block = `[${contextParts.length + 1}] ${source}, passage ${chunkIndex + 1} of ${totalChunks}\n${doc.text}`;
                 if (used + block.length > charBudget && contextParts.length > 0) break;
                 contextParts.push(block);
                 used += block.length + 2;
             }
             const context = contextParts.join('\n\n');
 
-            const firstMode = diagnostics.find(d => d?.mode)?.mode || 'hybrid-balanced';
-            return {
+                        return {
                 ok: true,
                 context,
                 usedChunks: contextParts.length,
-                retrievalMode: firstMode
+                retrievalMode: 'hybrid'
             };
         },
 
@@ -3838,12 +3706,9 @@ function chatApp() {
                     await this.clearSessionDocumentStore(sessionId);
                 }
                 for (const ref of workspaceRefs) {
-                    if (window.browserRetriever?.deleteDocumentsByFilters && ref?.fileId) {
-                        await window.browserRetriever.deleteDocumentsByFilters({
-                            sourceType: 'workspaceAttachment',
-                            workspaceId,
-                            chatId: null,
-                            fileId: ref.fileId
+                    if (ref?.fileId) {
+                        await this.ragTask('delete', {
+                            filters: { sourceType: 'workspaceAttachment', workspaceId, chatId: null, fileId: ref.fileId }
                         });
                     }
                     this.removeLocalRagState(ref.fileId);

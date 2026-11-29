@@ -2066,6 +2066,11 @@
             <!-- OLD VERSION (kept for reference): style="bottom: env(safe-area-inset-bottom, 0px);" -->
             <div id="input-area" class="absolute left-0 right-0 p-4 bottom-0 lg:bottom-0">
                 <div class="mx-auto" :style="workspaceDetailsOpen && getCurrentWorkspace() ? 'max-width:1020px;' : 'max-width:72rem;'">
+                    <div x-cloak x-show="ragProgress" role="status" x-text="ragProgress" style="font-size:0.78rem; color:var(--accent); margin-bottom:6px;"></div>
+                    <div x-cloak x-show="ragNotice" role="status" style="font-size:0.78rem; color:var(--muted); margin-bottom:6px;">
+                        <span x-text="ragNotice"></span>
+                        <button type="button" @click="ragNotice = ''" style="border:none; background:none; color:var(--accent); cursor:pointer; text-decoration:underline;">OK</button>
+                    </div>
                     <div x-cloak x-show="voiceError" role="alert" x-text="voiceError" style="font-size:0.78rem; color:#c62828; margin-bottom:6px;"></div>
                     <div x-cloak x-show="matchingPrompts().length > 0" class="prompt-menu" role="listbox" aria-label="Saved prompts">
                         <template x-for="(prompt, index) in matchingPrompts()" :key="prompt.id">
