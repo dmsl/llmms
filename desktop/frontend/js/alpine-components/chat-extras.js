@@ -1,9 +1,10 @@
-// Editing, forking, per-chat settings, saved prompts and voice for the chat page.
+// Editing, forking, reply settings, saved prompts and voice for the chat page.
 // These are merged into the chatApp() component, so `this` is the component.
 import { messagePlainText } from '../message-tools.js';
 
 const SAVED_PROMPTS_KEY = 'chatucy_saved_prompts';
 const VOICE_CONSENT_KEY = 'chatucy_voice_consent';
+const GENERATION_SETTINGS_KEY = 'chatucy_generation_settings';
 
 function readSavedPrompts() {
     try {
@@ -11,6 +12,14 @@ function readSavedPrompts() {
         return Array.isArray(prompts) ? prompts : [];
     } catch {
         return [];
+    }
+}
+
+function readGenerationSettings() {
+    try {
+        return JSON.parse(localStorage.getItem(GENERATION_SETTINGS_KEY) || '{}') || {};
+    } catch {
+        return {};
     }
 }
 
@@ -65,37 +74,30 @@ export function chatExtras(makeId) {
             this.saveSessions();
         },
 
-        // ---- Per-chat settings ----
-        chatSettingsOpen: false,
-        chatSettingsDraft: { systemPrompt: '', temperature: '', maxTokens: '' },
+        // ---- Reply settings, shared by all chats ----
+        generation: readGenerationSettings(),
+        generationDraft: { systemPrompt: '', temperature: '', maxTokens: '' },
+        generationSaved: false,
 
-        openChatSettings() {
-            const settings = this.getCurrentSessionRecord()?.settings || {};
-            this.chatSettingsDraft = {
-                systemPrompt: settings.systemPrompt || '',
-                temperature: settings.temperature ?? '',
-                maxTokens: settings.maxTokens ?? ''
+        loadGenerationDraft() {
+            this.generationDraft = {
+                systemPrompt: this.generation.systemPrompt || '',
+                temperature: this.generation.temperature ?? '',
+                maxTokens: this.generation.maxTokens ?? ''
             };
-            this.chatSettingsOpen = true;
+            this.generationSaved = false;
         },
 
-        saveChatSettings() {
-            if (!this.getCurrentSessionRecord()) this.newChat();
-            const session = this.getCurrentSessionRecord();
-            const draft = this.chatSettingsDraft;
-            session.settings = {
+        saveGenerationSettings() {
+            const draft = this.generationDraft;
+            this.generation = {
                 systemPrompt: draft.systemPrompt.trim(),
                 temperature: toOptionalNumber(draft.temperature, 0, 2),
                 maxTokens: toOptionalNumber(draft.maxTokens, 1, 200000)
             };
-            session.updatedAt = new Date().toISOString();
-            this.persistAppState();
-            this.chatSettingsOpen = false;
-        },
-
-        hasChatSettings() {
-            const settings = this.getCurrentSessionRecord()?.settings || {};
-            return Boolean(settings.systemPrompt) || settings.temperature !== undefined || settings.maxTokens !== undefined;
+            localStorage.setItem(GENERATION_SETTINGS_KEY, JSON.stringify(this.generation));
+            this.loadGenerationDraft();
+            this.generationSaved = true;
         },
 
         // ---- Saved prompts, inserted by typing "/" ----
