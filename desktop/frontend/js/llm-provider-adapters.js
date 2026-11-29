@@ -13,31 +13,6 @@ const DEFAULT_PROVIDER_SETTINGS = Object.freeze({
 
 const MODEL_LIST_CACHE_TTL_MS = 60 * 1000;
 const OLLAMA_SHOW_CACHE_PREFIX = 'chatucy:ollama-show-cache:';
-const ALLOWED_OLLAMA_MODELS = Object.freeze([
-  'qwen3-vl:8b',
-  'gemma3n:e2b',
-  // 'granite4.1:8b',
-  'lfm2.5:latest',
-  'qwen3.5:2b'
-]);
-const OWN_SERVER_HOSTS = Object.freeze(['chatucy.cs.ucy.ac.cy', 'www.chatucy.cs.ucy.ac.cy']);
-
-// The allowlist limits what our shared server offers. Other servers list everything.
-function isOwnServer(baseUrl) {
-  try {
-    const fallback = globalThis.location?.origin || 'http://localhost';
-    return OWN_SERVER_HOSTS.includes(new URL(baseUrl || fallback, fallback).hostname);
-  } catch {
-    return false;
-  }
-}
-
-function applyAllowlist(baseUrl, entriesById, entries) {
-  return isOwnServer(baseUrl)
-    ? ALLOWED_OLLAMA_MODELS.map(id => entriesById.get(id)).filter(Boolean)
-    : entries;
-}
-
 const modelListCache = new Map();
 const toolProbeCache = new Map();
 
@@ -649,11 +624,10 @@ function buildOllamaShowMetadata(showPayload, modelId, baseModel = {}) {
     toolSupportProvenance: toolSupport === null ? 'unknown' : 'verified',
     tools: toolSupport === true,
     embedding,
-    chatCapable: capabilityList.includes('completion') || capabilityList.includes('chat')
-      ? true
-      : capabilityList.length > 0
-        ? !embedding
-        : (typeof baseModel.chatCapable === 'boolean' ? baseModel.chatCapable : !embedding),
+    // When the server lists capabilities, only models that can complete text can chat.
+    chatCapable: capabilityList.length > 0
+      ? capabilityList.includes('completion') || capabilityList.includes('chat')
+      : (typeof baseModel.chatCapable === 'boolean' ? baseModel.chatCapable : !embedding),
     vision: inferOllamaVisionCapability(showPayload, baseModel, modelId),
     thinking: inferOllamaThinkingCapability(showPayload, modelId)
   };
@@ -789,10 +763,8 @@ async function listOpenAICompatibleModels(settings) {
   const models = entries
     .map(entry => normalizeOpenAICompatibleDescriptor(settings, entry))
     .filter(entry => !!entry.id);
-  const modelsById = new Map(models.map(model => [model.id, model]));
-  const allowedModels = applyAllowlist(settings.baseUrl, modelsById, models);
 
-  return enrichModelsFromOllamaShow(settings, allowedModels);
+  return enrichModelsFromOllamaShow(settings, models);
 }
 
 async function listAnthropicModels(settings) {
@@ -858,8 +830,8 @@ async function enrichModelsFromOllamaShow(settings, models) {
     let metadata = cache[cacheKey] || null;
     if (!metadata) {
       metadata = await fetchOllamaShowMetadata(settings, candidateUrls, model.id, model);
-      // Another server with no Ollama "show" API: do not try it for every model.
-      if (!metadata && enriched.length === 0 && !isOwnServer(settings.baseUrl)) {
+      // A server with no Ollama "show" API: do not try it for every model.
+      if (!metadata && enriched.length === 0) {
         return models;
       }
       if (metadata) {
@@ -886,18 +858,14 @@ async function listOllamaModels(settings) {
 
     const tagsPayload = await tagsResponse.json();
     const fetchedEntries = Array.isArray(tagsPayload?.models) ? tagsPayload.models : [];
-    const entriesById = new Map(
-      fetchedEntries.map(entry => [entry?.name || entry?.model || entry?.id, entry])
-    );
-    const entries = applyAllowlist(settings.baseUrl, entriesById, fetchedEntries);
-    const remoteModelIds = entries
+    const remoteModelIds = fetchedEntries
       .map(entry => entry?.name || entry?.model || entry?.id)
       .filter(Boolean);
     let cache = pruneOllamaShowCache(loadOllamaShowCache(settings), remoteModelIds);
     const showUrl = resolveOllamaApiUrl(settings.baseUrl, 'show');
 
     const models = [];
-    for (const entry of entries) {
+    for (const entry of fetchedEntries) {
       const modelId = entry?.name || entry?.model || entry?.id;
       if (!modelId) continue;
 

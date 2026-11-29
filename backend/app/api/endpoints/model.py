@@ -6,15 +6,6 @@ from app.utils.text_utils import get_context_length
 
 router = APIRouter()
 
-ALLOWED_MODELS = [
-    "qwen3-vl:8b",
-    "gemma3n:e2b",
-    # "granite4.1:8b",
-    "lfm2.5:latest",
-    "qwen3.5:2b",
-]
-
-
 @router.get("/get_models")
 async def get_models():
     try:
@@ -23,16 +14,9 @@ async def get_models():
         if not models:
             return JSONResponse({"error": "No models found"}, status_code=404)
 
-        models_by_name = {
-            getattr(model, "model", None): model
-            for model in models
-            if getattr(model, "model", None)
-        }
-
+        # Every installed model that can chat; embedding models cannot.
         formatted_models = []
-        for model_name in ALLOWED_MODELS:
-            if model_name not in models_by_name:
-                continue
+        for model_name in sorted(model.model for model in models if model.model):
             try:
                 # Get model details and determine context length
                 model_details = ollama.show(model_name)
@@ -41,6 +25,9 @@ async def get_models():
             except Exception:
                 context_length = -1
                 capabilities = []
+
+            if capabilities and "completion" not in capabilities:
+                continue
 
             # Format model name for display
             model_id = model_name
