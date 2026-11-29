@@ -1,4 +1,5 @@
 // Small helpers for reading and reusing chat messages.
+import { previewKind, togglePreview } from './code-preview.js';
 
 export function formatMessageTime(isoDate) {
     if (!isoDate) return '';
@@ -40,6 +41,18 @@ function createCopyButton(pre) {
     return button;
 }
 
+function createPreviewButton(pre, code, kind) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'md-preview-btn';
+    button.dataset.label = kind === 'diagram' ? 'Show diagram' : 'Preview';
+    button.textContent = button.dataset.label;
+    // Read the source before highlighting or buttons change the element.
+    const source = code.textContent;
+    button.addEventListener('click', () => togglePreview(pre, source, kind, button));
+    return button;
+}
+
 // Colours code and adds a copy button. Safe to call again on the same element.
 export function decorateCodeBlocks(container) {
     container.querySelectorAll('pre:not([data-decorated])').forEach(pre => {
@@ -47,6 +60,8 @@ export function decorateCodeBlocks(container) {
         const code = pre.querySelector('code');
         // Only colour blocks that name a language we know; guessing is often wrong.
         const language = code?.className.match(/language-([\w+#-]+)/)?.[1];
+        const kind = previewKind(language);
+        if (code && kind) pre.appendChild(createPreviewButton(pre, code, kind));
         if (language && window.hljs?.getLanguage(language)) {
             window.hljs.highlightElement(code);
         }

@@ -57,7 +57,9 @@ export function chatExtras(makeId) {
             if (!source || index < 0) return;
             const copy = JSON.parse(JSON.stringify({ ...source, messages: this.messages.slice(0, index + 1) }));
             const now = new Date().toISOString();
-            const fork = { ...copy, id: makeId('chat'), name: `Fork: ${source.name}`, createdAt: now, updatedAt: now };
+            // Documents are stored per chat. Sharing the links would let deleting the
+            // fork erase the original's files, so a fork starts without them.
+            const fork = { ...copy, id: makeId('chat'), name: `Fork: ${source.name}`, localDocumentRefs: [], createdAt: now, updatedAt: now };
             this.sessions.unshift(fork);
             this.selectSession(fork.id);
             this.saveSessions();

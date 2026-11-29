@@ -108,6 +108,12 @@
         .dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-bottom: 16px; }
         .dialog li { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 0; font-size: 0.85rem; }
 
+        .md-content pre:has(.md-preview-btn) { padding-top: 46px; }
+        .md-preview-btn { position: absolute; top: 8px; right: 48px; height: 28px; padding: 0 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--text); font-size: 0.75rem; cursor: pointer; }
+        .md-preview-btn:hover, .md-preview-btn:focus-visible { border-color: var(--accent); color: var(--accent); }
+        .code-preview { display: block; width: 100%; height: 360px; margin: 4px 0 10px; border: 1px solid var(--border); border-radius: 10px; background: #fff; resize: vertical; }
+        [data-theme="dark"] .code-preview--diagram { background: #1e1e1e; color-scheme: dark; }
+
         .welcome { max-width: 640px; margin: 0 auto; padding: 8vh 4px 24px; text-align: center; color: var(--text); }
         .welcome h2 { font-size: 1.5rem; font-weight: 600; margin: 0 0 8px; color: var(--text-strong); }
         .welcome p { margin: 0 0 20px; color: var(--muted); font-size: 0.95rem; }
