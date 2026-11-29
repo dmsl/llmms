@@ -424,15 +424,9 @@ function hydrateMessageFromPersistence(msg) {
 }
 
 function chatApp() {
-    // Below 1024px the sidebar is a drawer over the chat, so it always starts closed.
-    // On desktop it starts open unless the user closed it.
-    const getSavedSidebarState = () => {
-        if (typeof window === 'undefined' || window.innerWidth < 1024) return false;
-        return localStorage.getItem('sidebar_open') !== 'false';
-    };
-    
     return {
-        sidebarOpen: getSavedSidebarState(),
+        // The sidebar always starts closed; the user opens it when needed.
+        sidebarOpen: false,
         browserViewOpen: false,
         browserPreviewEnabled: false,
         browserPreviewUrl: '/browser-view/vnc.html?autoconnect=1&resize=scale&view_only=1&path=browser-view/websockify',
@@ -910,14 +904,8 @@ function chatApp() {
         async init() {
             window.chatAppState = this;
             // Remove the loading skeleton once Alpine has applied the real state.
-            this.$nextTick(() => requestAnimationFrame(() => document.documentElement.classList.add('app-ready')));
+            this.$nextTick(() => requestAnimationFrame(() => requestAnimationFrame(() => document.documentElement.classList.add('app-ready'))));
             const shouldAutoOpenOnboarding = !localStorage.getItem(ONBOARDING_STORAGE_KEY);
-            // Watch for sidebar state changes and persist to localStorage
-            this.$watch('sidebarOpen', (value) => {
-                // Remember only the user's desktop choice, not what the tour or the drawer do.
-                if (window.innerWidth < 1024 || this.onboarding.open) return;
-                localStorage.setItem('sidebar_open', value.toString());
-            });
             const pwaEvents = getEventManager('chat-app-pwa-install');
             pwaEvents.add(window, 'beforeinstallprompt', (event) => {
                 event.preventDefault();
