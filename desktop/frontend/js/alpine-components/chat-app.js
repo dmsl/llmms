@@ -556,7 +556,7 @@ function chatApp() {
                             return;
                         }
                         if (!window.MCPConfigManager.isValidWebSocketUrl(server.url)) {
-                            this.error = `Invalid WebSocket URL for server "${server.name}": ${server.url}`;
+                            this.error = `Invalid URL for server "${server.name}": ${server.url}`;
                             return;
                         }
                     }
@@ -574,19 +574,7 @@ function chatApp() {
             },
             resetToDefault() {
                 if (confirm('Reset to default configuration? This will clear all your MCP servers.')) {
-                    this.jsonText = JSON.stringify({
-                        servers: [
-                            {
-                                name: 'playwright',
-                                url: 'https://chatucy.cs.ucy.ac.cy/mcp/playwright',
-                                type: 'sse',
-                                autoConnect: false,
-                                enabled: false,
-                                toolStates: {}
-                            }
-                        ],
-                        version: '1.0'
-                    }, null, 2);
+                    this.jsonText = JSON.stringify({ servers: [], version: '1.0' }, null, 2);
                     this.error = '';
                 }
             }
@@ -607,11 +595,15 @@ function chatApp() {
             llmDetectionError: '',
             llmDetecting: false,
             llmDetectionKey: '',
+            statusTick: 0, // bumps so connection states are drawn again
+            serverStatus(name) {
+                return this.statusTick >= 0 ? (window.mcpBrowserClient?.describe(name) || 'Not connected') : '';
+            },
             newServerForm: {
                 show: false,
                 name: '',
                 url: '',
-                autoConnect: false,
+                authToken: '',
                 error: ''
             },
             loadLLMSettings() {
@@ -765,8 +757,11 @@ function chatApp() {
                 window.mcpConfigManager.setServerEnabled(server.name, isEnabled);
 
                 if (isEnabled) {
-                    if (!window.mcpBrowserClient.isConnected(server.name)) {
-                        await window.mcpBrowserClient.connect(server.name, server.url, server.connectionParams);
+                    this.statusTick += 1;
+                    try {
+                        await window.mcpBrowserClient.connect(server.name, server.url, { ...server.connectionParams, token: server.authToken });
+                    } catch (error) {
+                        console.warn(`[ChatApp Web] Could not connect to ${server.name}:`, error.message);
                     }
 
                     const tools = window.mcpBrowserClient.getAllTools().filter(t => t.serverName === server.name);
@@ -783,16 +778,7 @@ function chatApp() {
 
                 await this.loadServers();
                 await this.loadTools();
-            },
-            setWebServerAutoConnect(server) {
-                if (window.desktop?.isElectron || !server?.name || !window.mcpConfigManager) {
-                    return;
-                }
-
-                window.mcpConfigManager.saveServer({
-                    ...server,
-                    autoConnect: !!server.autoConnect
-                });
+                this.statusTick += 1;
             },
             async addWebServer() {
                 // Web-only: Add new remote MCP server
@@ -808,6 +794,10 @@ function chatApp() {
                     this.newServerForm.error = 'Name and URL are required';
                     return;
                 }
+                if (window.mcpConfigManager.getServer(this.newServerForm.name)) {
+                    this.newServerForm.error = 'A server with this name already exists';
+                    return;
+                }
                 
                 if (!window.MCPConfigManager.isValidWebSocketUrl(this.newServerForm.url)) {
                     this.newServerForm.error = 'Invalid URL (must start with ws://, wss://, http://, or https://)';
@@ -815,23 +805,23 @@ function chatApp() {
                 }
                 
                 try {
-                    // Save to config
+                    const { name, url, authToken } = this.newServerForm;
                     window.mcpConfigManager.saveServer({
-                        name: this.newServerForm.name,
-                        url: this.newServerForm.url,
-                        autoConnect: this.newServerForm.autoConnect,
-                        enabled: this.newServerForm.autoConnect,
+                        name,
+                        url,
+                        authToken: authToken.trim(),
+                        enabled: true,
                         toolStates: {}
                     });
-                    
-                    // Connect if autoConnect is enabled
-                    if (this.newServerForm.autoConnect) {
-                        await window.mcpBrowserClient.connect(
-                            this.newServerForm.name,
-                            this.newServerForm.url
-                        );
+
+                    // Connect now, so a wrong address or token shows at once.
+                    try {
+                        await window.mcpBrowserClient.connect(name, url, { token: authToken.trim() });
+                    } catch (error) {
+                        console.warn(`[ChatApp Web] Could not connect to ${name}:`, error.message);
                     }
-                    
+                    this.statusTick += 1;
+
                     // Reload servers and tools
                     await this.loadServers();
                     await this.loadTools();
@@ -840,7 +830,7 @@ function chatApp() {
                     this.newServerForm.show = false;
                     this.newServerForm.name = '';
                     this.newServerForm.url = '';
-                    this.newServerForm.autoConnect = false;
+                    this.newServerForm.authToken = '';
                     
                     console.log('[ChatApp Web] Server added successfully');
                 } catch (error) {
@@ -1348,6 +1338,7 @@ function chatApp() {
                 console.log(`[ChatApp Web] Received ${tools.length} tools from ${serverName}`);
                 this.mcpConfigModal.tools = window.mcpBrowserClient.getAllTools();
                 this._rebuildToolsByServer();
+                this.mcpConfigModal.statusTick += 1;
             });
             
             // Auto-connect to configured servers
@@ -1357,7 +1348,7 @@ function chatApp() {
             for (const server of servers) {
                 try {
                     console.log(`[ChatApp Web] Connecting to ${server.name} (${server.url})`);
-                    await window.mcpBrowserClient.connect(server.name, server.url, server.connectionParams);
+                    await window.mcpBrowserClient.connect(server.name, server.url, { ...server.connectionParams, token: server.authToken });
                     console.log(`[ChatApp Web] Connected to ${server.name}`);
                 } catch (error) {
                     console.error(`[ChatApp Web] Failed to connect to ${server.name}:`, error);
@@ -1365,6 +1356,7 @@ function chatApp() {
             }
             
             // Update tools list
+            this.mcpConfigModal.statusTick += 1;
             this.mcpConfigModal.tools = window.mcpBrowserClient.getAllTools();
             this.mcpConfigModal.servers = window.mcpConfigManager.getServers();
             this._rebuildToolsByServer();
@@ -4293,6 +4285,41 @@ function chatApp() {
                 .some(dialog => dialog?.show) || this.localRagManagerOpen;
         },
 
+        // ---- Tool calls need the user's agreement ----
+        toolRequest: null,
+        trustedTools: new Set(), // "chat|server|tool" allowed for this visit
+        toolQueue: Promise.resolve(),
+
+        confirmToolCall(sessionId, call, signal) {
+            // One question at a time, even with several chats answering.
+            const answer = this.toolQueue.then(() => this.askToolPermission(sessionId, call, signal));
+            this.toolQueue = answer;
+            return answer;
+        },
+
+        askToolPermission(sessionId, call, signal) {
+            const key = `${sessionId}|${call.server}|${call.tool}`;
+            if (this.trustedTools.has(key)) return true;
+            if (signal?.aborted) return false;
+            return new Promise(resolve => {
+                const finish = answer => {
+                    signal?.removeEventListener('abort', deny);
+                    this.toolRequest = null;
+                    if (answer === 'chat') this.trustedTools.add(key);
+                    resolve(Boolean(answer));
+                };
+                const deny = () => finish(false);
+                signal?.addEventListener('abort', deny);
+                this.toolRequest = { ...call, text: JSON.stringify(call.args, null, 2), answer: finish };
+            });
+        },
+
+        noteToolRun(messageId, sessionId, { server, tool, failed }) {
+            const message = this.getMessageById(messageId, sessionId);
+            if (!message) return;
+            message.toolsUsed = [...(message.toolsUsed || []), `${server}: ${tool}${failed ? ' (failed)' : ''}`];
+        },
+
         // Say how older messages were handled, instead of forgetting silently.
         setContextNote(messageId, sessionId, info) {
             this.contextBudgets[sessionId] = info;
@@ -4366,6 +4393,8 @@ function chatApp() {
             } else if (command && key === 's') {
                 event.preventDefault();
                 this.sidebarOpen = !this.sidebarOpen;
+            } else if (key === 'escape' && this.toolRequest) {
+                this.toolRequest.answer(false);
             } else if (key === 'escape' && this.citationPopup) {
                 this.closeCitation();
             } else if (key === 'escape' && this.hasActiveResponse() && !this.hasOpenDialog()) {
@@ -4591,7 +4620,7 @@ function chatApp() {
                     const enabledBrowserTools = browserTools.filter(tool => tool.enabled !== false);
                     if (enabledBrowserTools && Array.isArray(enabledBrowserTools)) {
                         toolSchemas = enabledBrowserTools.map(tool => ({
-                            name: tool.name,
+                            name: tool.modelName,
                             description: tool.description,
                             parameters: tool.schema || tool.inputSchema || tool.parameters
                         }));
@@ -4773,6 +4802,8 @@ function chatApp() {
                         workspaceInstructions: this.getWorkspaceById(sessionRecord?.workspaceId)?.pinnedNote || '',
                         modelContext: this.availableModels.find(m => m.id === activeModelId)?.contextWindow || null,
                         summary: await getSummary(sessionId).catch(() => null),
+                        confirmTool: call => this.confirmToolCall(sessionId, call, requestAbortController.signal),
+                        onToolRun: run => this.noteToolRun(assistantMessageId, sessionId, run),
                         onContext: info => this.setContextNote(assistantMessageId, sessionId, info),
                         thinkingEnabled: this.thinkingEnabled === true,
                         thinkingSupported: this.selectedModelSupportsThinking(activeModelId),

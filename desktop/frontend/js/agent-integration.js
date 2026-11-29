@@ -309,7 +309,7 @@ export async function askAgent(
       };
     }
 
-    const toolResults = await executeTools(executionPlan, { alreadyPlanned: true });
+    const toolResults = await executeTools(executionPlan, { alreadyPlanned: true, handlers });
     const assistantContent = stripToolTags(getMessageContentText(assistantMessage?.content));
     messages.push({
       role: 'assistant',
@@ -995,8 +995,21 @@ function extractToolCalls(response, toolSchemas = []) {
   return toolCalls;
 }
 
+// MCP results are a list of content blocks; models are given text.
+function mcpResultText(result) {
+  const parts = (result?.content || []).map(block => {
+    if (block.type === 'text') return block.text;
+    if (block.type === 'resource') return block.resource?.text || `[resource ${block.resource?.uri || ''}]`;
+    if (block.type === 'resource_link') return `[link: ${block.name || ''} ${block.uri}]`;
+    return `[${block.type} result, ${block.mimeType || 'unknown type'}, not shown]`;
+  });
+  const hasText = (result?.content || []).some(block => block.type === 'text');
+  if (!hasText && result?.structuredContent !== undefined) parts.push(JSON.stringify(result.structuredContent));
+  return parts.join('\n');
+}
+
 async function executeTools(toolCalls, options = {}) {
-  const { alreadyPlanned = false } = options;
+  const { alreadyPlanned = false, handlers = {} } = options;
   const results = [];
   const plannedCalls = alreadyPlanned ? (Array.isArray(toolCalls) ? toolCalls : []) : buildExecutionPlan(toolCalls);
 
@@ -1048,16 +1061,30 @@ async function executeTools(toolCalls, options = {}) {
     for (const toolCall of plannedCalls) {
       try {
         const allTools = window.mcpBrowserClient.getAllTools();
-        const toolInfo = allTools.find(t => t.name === toolCall.name);
+        const toolInfo = allTools.find(t => t.modelName === toolCall.name && t.enabled !== false);
         if (!toolInfo) {
           throw new Error(`Tool '${toolCall.name}' not found in any connected MCP server`);
         }
 
-        const result = await window.mcpBrowserClient.callTool(
+        // A person decides before anything runs. Server hints are not trusted.
+        const allowed = await handlers.confirmTool?.({
+          server: toolInfo.serverName,
+          tool: toolInfo.name,
+          title: toolInfo.title,
+          args: toolCall.args || {}
+        });
+        if (!allowed) throw new Error('The user did not allow this tool call.');
+
+        const response = await window.mcpBrowserClient.callTool(
           toolInfo.serverName,
-          toolCall.name,
-          toolCall.args
+          toolInfo.name,
+          toolCall.args,
+          { signal: handlers.abortSignal }
         );
+        handlers.onToolRun?.({ server: toolInfo.serverName, tool: toolInfo.name, failed: response.isError === true });
+        const result = mcpResultText(response);
+        // The tool ran but reports a failure: let the model see why.
+        if (response.isError) throw new Error(result || 'The tool reported an error.');
 
         if (isBrowserSessionStartTool(toolCall.name)) {
           dispatchBrowserSessionEvent('agent-browser-session-started', {
