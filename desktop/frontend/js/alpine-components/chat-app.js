@@ -25,9 +25,9 @@ const RAG_LIMITS = {
     MAX_ESTIMATED_BYTES_PER_WORKSPACE: 100 * 1024 * 1024,
     MAX_ESTIMATED_BYTES_GLOBAL: 250 * 1024 * 1024,
     WARN_THRESHOLD_RATIO: 0.8,
-    RETRIEVAL_TOP_K: 6,
-    RETRIEVAL_MAX_PER_FILE: 4,
-    CONTEXT_CHAR_BUDGET: 9000
+    RETRIEVAL_TOP_K: 8,
+    RETRIEVAL_MAX_PER_FILE: 5,
+    CONTEXT_CHAR_BUDGET: 12000
 };
 
 function getRagLimits() {
@@ -89,6 +89,7 @@ import { extractImageTextWithOcr } from './image-ocr.js';
 import { formatEvidenceContext } from '../searchProviders.js';
 import { decorateCodeBlocks, formatMessageTime, messagePlainText } from '../message-tools.js';
 import { chatExtras } from './chat-extras.js';
+import { linkCitations, passagePrompt, searchQueryFor } from '../rag/citations.js';
 
 window.askAgent = askAgent;
 
@@ -1974,7 +1975,7 @@ function chatApp() {
             ];
 
             if (localContext) {
-                sections.push('Cite the numbered passages you use, like [1].', '', 'Passages from the user\'s documents:', localContext);
+                sections.push('', 'Local context:', localContext);
             }
 
             if (Array.isArray(evidenceBundle?.items) && evidenceBundle.items.length > 0) {
@@ -2425,22 +2426,21 @@ function chatApp() {
                 expandedQuery: diagnostics.map(d => d?.expandedQuery || null)
             });
 
-            const charBudget = Number(limits.CONTEXT_CHAR_BUDGET);
+            // Chat and workspace results together still make at most TOP_K passages.
+            const best = [...docs].sort((x, y) => y.score - x.score).slice(0, limits.RETRIEVAL_TOP_K);
+            const passages = [];
             let used = 0;
-            const contextParts = [];
-            for (const doc of docs) {
+            for (const doc of best) {
+                if (used + doc.text.length > limits.CONTEXT_CHAR_BUDGET && passages.length > 0) break;
                 const { source, chunkIndex, totalChunks } = doc.metadata;
-                const block = `[${contextParts.length + 1}] ${source}, passage ${chunkIndex + 1} of ${totalChunks}\n${doc.text}`;
-                if (used + block.length > charBudget && contextParts.length > 0) break;
-                contextParts.push(block);
-                used += block.length + 2;
+                passages.push({ n: passages.length + 1, source, location: `passage ${chunkIndex + 1} of ${totalChunks}`, text: doc.text });
+                used += doc.text.length;
             }
-            const context = contextParts.join('\n\n');
 
-                        return {
+            return {
                 ok: true,
-                context,
-                usedChunks: contextParts.length,
+                passages,
+                usedChunks: passages.length,
                 retrievalMode: 'hybrid'
             };
         },
@@ -4232,6 +4232,27 @@ function chatApp() {
                 .some(dialog => dialog?.show) || this.localRagManagerOpen;
         },
 
+        // Passages are kept with the reply, so its [n] links keep working later.
+        setMessageSources(messageId, sessionId, passages) {
+            const message = this.getMessageById(messageId, sessionId);
+            if (message && passages.length) message.sources = passages;
+        },
+
+        linkCitations,
+
+        // A click on [n] opens the list under that reply and marks the passage.
+        openCitation(event, message) {
+            const link = event.target.closest('a.citation');
+            if (!link) return;
+            event.preventDefault();
+            const list = event.currentTarget.parentElement.querySelector('details.sources');
+            const item = list?.querySelector(`[data-source="${link.dataset.source}"]`);
+            if (!item) return;
+            list.open = true;
+            item.open = true;
+            item.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+        },
+
         handleShortcut(event) {
             if (event.defaultPrevented || event.isComposing || this.onboarding.open) return;
             const command = (event.ctrlKey || event.metaKey) && event.shiftKey;
@@ -4478,7 +4499,10 @@ function chatApp() {
                 const queuedImageEntries = queuedEntries.filter(entry => entry?.file?.type?.startsWith('image/'));
                 const queuedDocumentEntries = queuedEntries.filter(entry => entry?.file && !entry.file.type.startsWith('image/'));
                 const hasImageUpload = queuedImageEntries.length > 0;
-                let localContext = '';
+                let localPassages = [];
+                // A short follow-up is searched together with the question before it.
+                const previousQuestion = sessionMessages.filter(m => m.role === 'user').at(-2)?.content || '';
+                const searchQuery = searchQueryFor(query, previousQuestion);
                 let localRagRuntimeReady = !needsLocalRagEngine;
                 const ocrContextSections = [];
 
@@ -4562,12 +4586,12 @@ function chatApp() {
                 if (shouldUseLocalRetrieval) {
                     try {
                         const localResult = await this.buildLocalContextForMessage(
-                            query,
+                            searchQuery,
                             null,
                             sessionId
                         );
                         if (localResult.ok) {
-                            localContext = localResult.context;
+                            localPassages = localResult.passages;
                             this.localRagLastModeUsed = 'local';
                             this.localRagStatusText = `Using ${localResult.retrievalMode || 'hybrid-balanced'} (${localResult.usedChunks} chunks)`;
                         } else {
@@ -4586,14 +4610,10 @@ function chatApp() {
                     const ocrContext = ocrContextSections.join('\n\n');
                     finalQuery = this.buildKnowledgeContextBlock(finalQuery, { localContext: ocrContext });
                 }
-                if (localContext && localContext.trim()) {
-                    finalQuery = this.buildKnowledgeContextBlock(finalQuery, { localContext });
-                    this.ragLog('RAG:contextInjected', {
-                        ragTraceId,
-                        sessionId,
-                        usedChunks: (localContext.match(/\[Source:/g) || []).length,
-                        contextChars: localContext.length
-                    });
+                if (localPassages.length) {
+                    finalQuery = passagePrompt(finalQuery, localPassages);
+                    this.setMessageSources(assistantMessageId, sessionId, localPassages);
+                    this.ragLog('RAG:contextInjected', { ragTraceId, sessionId, usedChunks: localPassages.length });
                 }
                 this.ragLog('RAG:agentDispatch', {
                     ragTraceId,
@@ -4615,7 +4635,11 @@ function chatApp() {
                         // Privacy on means no question or document goes to the server.
                         serverRagAllowed: !privacyOn,
                         // Only the typed question goes to server search, never local excerpts.
-                        retrievalQuery: query,
+                        retrievalQuery: searchQuery,
+                        typedQuestion: query,
+                        citationOffset: localPassages.length,
+                        hasPassages: localPassages.length > 0,
+                        onPassages: passages => this.setMessageSources(assistantMessageId, sessionId, [...localPassages, ...passages]),
                         generation: this.generation,
                         thinkingEnabled: this.thinkingEnabled === true,
                         thinkingSupported: this.selectedModelSupportsThinking(activeModelId),

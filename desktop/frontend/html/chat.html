@@ -135,6 +135,12 @@
             .bone { animation: none; }
         }
 
+        .md-content a.citation { font-size: 0.8em; font-weight: 600; text-decoration: none; vertical-align: super; line-height: 0; padding: 0 1px; }
+        .sources { margin-top: 6px; font-size: 0.78rem; color: var(--muted); }
+        .sources summary { cursor: pointer; padding: 3px 0; }
+        .source { margin-left: 12px; }
+        .source p { margin: 2px 0 8px; padding: 8px 10px; max-height: 180px; overflow-y: auto; border-left: 2px solid var(--accent); background: var(--surface-elevated); color: var(--text); white-space: pre-wrap; }
+
         .welcome { max-width: 640px; margin: 0 auto; padding: 8vh 4px 24px; text-align: center; color: var(--text); }
         .welcome h2 { font-size: 1.5rem; font-weight: 600; margin: 0 0 8px; color: var(--text-strong); }
         .welcome p { margin: 0 0 20px; color: var(--muted); font-size: 0.95rem; }
@@ -2006,8 +2012,19 @@
                                         <span style="font-size:0.6rem; letter-spacing:0.16em; text-transform:uppercase; color:var(--muted);" x-text="message.model"></span>
                                     </div>
                                     <!-- Plain content -->
-                                    <div class="md-content" x-html="window.safeHtml(message.content)"
-                                        x-effect="message.content; message.isStreaming || $nextTick(() => decorateCodeBlocks($el))"></div>
+                                    <div class="md-content" x-html="window.safeHtml(message.content)" @click="openCitation($event, message)"
+                                        x-effect="message.content; message.sources; message.isStreaming || $nextTick(() => { decorateCodeBlocks($el); linkCitations($el, message.sources); })"></div>
+                                    <template x-if="message.sources?.length && !message.isStreaming">
+                                        <details class="sources">
+                                            <summary x-text="`Sources (${message.sources.length})`"></summary>
+                                            <template x-for="passage in message.sources" :key="passage.n">
+                                                <details class="source" :data-source="passage.n">
+                                                    <summary x-text="`[${passage.n}] ${passage.source}${passage.location ? ', ' + passage.location : ''}`"></summary>
+                                                    <p x-text="passage.text"></p>
+                                                </details>
+                                            </template>
+                                        </details>
+                                    </template>
                                     <div x-show="message.finishReason === 'stopped'"
                                          style="margin-top:4px; font-size:0.68rem; color:#9ca3af;">
                                         Stopped.

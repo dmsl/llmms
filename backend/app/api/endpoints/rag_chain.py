@@ -374,12 +374,12 @@ def rag_retrieve(body: RetrieveRequest):
         return JSONResponse({"error": " | ".join(errors) or "No readable documents"}, status_code=400)
 
     try:
-        chunks = entry["rag"].retrieve(body.query)
+        found = entry["rag"].retrieve(body.query)
     except Exception as exc:
         logger.error("Retrieval failed: %s", exc, exc_info=True)
         return JSONResponse({"error": "Retrieval failed"}, status_code=500)
 
-    return JSONResponse({"chunks": chunks, "files": list(entry["files"]), "errors": errors})
+    return JSONResponse({"chunks": [text for text, _ in found], "sources": [name for _, name in found], "files": list(entry["files"]), "errors": errors})
 
 
 @router.post("/local_rag_chain")

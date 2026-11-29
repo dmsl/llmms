@@ -5,6 +5,7 @@
  * provider-specific request/response normalization to the adapter layer.
  */
 
+import { CITATION_RULE, passagePrompt } from './rag/citations.js';
 import { getTimerManager } from './utils/timer-manager.js';
 import {
   DEFAULT_PROVIDER_SETTINGS,
@@ -220,7 +221,7 @@ export async function askAgent(
   const images = uploads.filter(file => file.type.startsWith('image/'));
   // Heavy RAG: the server only finds the relevant text; the chosen provider answers.
   const promptText = handlers?.serverRagAllowed === true
-    ? await addServerDocumentContext(userMessage, documents, sessionId, handlers.abortSignal, handlers.retrievalQuery || userMessage)
+    ? await addServerDocumentContext(userMessage, documents, sessionId, handlers)
     : userMessage;
 
   const modelSupportsTooling = await supportsToolsFromProvider(model);
@@ -231,10 +232,14 @@ export async function askAgent(
   if (handlers?.generation?.systemPrompt) {
     messages.push({ role: 'system', content: handlers.generation.systemPrompt });
   }
+  // The rule is added only when this message really carries passages.
+  if (handlers?.hasPassages || promptText !== userMessage) {
+    messages.push({ role: 'system', content: CITATION_RULE });
+  }
   messages = messages.concat(await buildMessages(conversationHistory, promptText, images.length ? images : null));
 
   if (normalizedMode === 'ask' || !modelSupportsTooling || !hasAvailableTools) {
-    return runMiniSearchLoop(messages, model, userMessage, {
+    return runMiniSearchLoop(messages, model, handlers?.typedQuestion || userMessage, {
       handlers,
       abortSignal: handlers?.abortSignal || null,
       thinkingEnabled: handlers?.thinkingEnabled === true,
@@ -443,12 +448,14 @@ async function runMiniSearchLoop(messages, model, userMessage, options = {}) {
     });
 
   try {
+    // The tool note goes before the question: a model answers what it read last.
     const loopMessages = [
-      ...messages,
+      ...messages.slice(0, -1),
       {
         role: 'developer',
         content: buildMiniSearchInstruction()
-      }
+      },
+      messages[messages.length - 1]
     ];
 
     let lastResponse = null;
@@ -633,7 +640,13 @@ async function callLLM(messages, toolSchemas, model, allowTools = false, options
 function extractFinalContent(response) {
   const message = getAssistantMessageFromResponse(response);
   const content = stripToolTags(getMessageContentText(message?.content || response?.text || ''));
-  return content || 'I\'m ready to help! Feel free to ask me anything.';
+  if (content) return content;
+
+  // Say what happened: usually thinking filled the model's context window.
+  const cutOff = [response?.finishReason, response?.incompleteReason].some(reason => /length|max/i.test(String(reason || '')));
+  return cutOff
+    ? 'The model ran out of room before it could answer. Turn Thinking off, start a new chat, or pick a model with a larger context.'
+    : 'The model returned an empty answer. Try again.';
 }
 
 function stripToolTags(text) {
@@ -1091,7 +1104,9 @@ function writeServerRagSession(chatId, serverId) {
   }
 }
 
-async function addServerDocumentContext(prompt, documents, chatId, signal, query) {
+async function addServerDocumentContext(prompt, documents, chatId, handlers) {
+  const { abortSignal: signal, retrievalQuery, citationOffset = 0, onPassages } = handlers;
+  const query = retrievalQuery || prompt;
   const known = chatId ? readServerRagSessions()[chatId] : null;
   if (!documents.length && !known) return prompt;
 
@@ -1123,13 +1138,15 @@ async function addServerDocumentContext(prompt, documents, chatId, signal, query
 
   if (chatId) writeServerRagSession(chatId, serverId);
   const warnings = (payload.errors || []).length ? `\nFiles that could not be read: ${payload.errors.join('; ')}` : '';
-  return `Use these excerpts from the user's documents to answer. If they do not contain the answer, say so.${warnings}
-
-<documents>
-${(payload.chunks || []).join('\n\n---\n\n')}
-</documents>
-
-Question: ${prompt}`;
+  const passages = (payload.chunks || []).map((text, index) => ({
+    n: citationOffset + index + 1,
+    source: payload.sources?.[index] || 'document',
+    location: '',
+    text
+  }));
+  if (!passages.length) return prompt;
+  onPassages?.(passages);
+  return passagePrompt(`${prompt}${warnings}`, passages);
 }
 
 function fileToBase64(file) {
