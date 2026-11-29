@@ -12,6 +12,8 @@ import json
 import logging
 import os
 import tempfile
+import threading
+import time
 import uuid
 import base64
 import io
@@ -19,6 +21,7 @@ from typing import Dict
 
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
+from pydantic import BaseModel, Field
 import ollama
 from werkzeug.datastructures import FileStorage
 
@@ -274,6 +277,78 @@ async def process_rag_chain_session(
     except Exception as e:
         logger.error(f"RAG chain error: {str(e)}", exc_info=True)
         return JSONResponse({"error": "Internal server error"}, status_code=500)
+
+
+# Retrieval-only sessions: the browser sends the chunks to its own provider.
+# The session ID is a random value chosen by the browser, and nothing lists them.
+retrieval_sessions: Dict[str, dict] = {}
+RETRIEVAL_TTL_SECONDS = 30 * 60
+RETRIEVAL_MAX_SESSIONS = 100
+retrieval_lock = threading.Lock()
+
+
+class RetrieveRequest(BaseModel):
+    sessionId: str = Field(..., min_length=32, max_length=64)
+    query: str = Field(..., min_length=1)
+    files: list = Field(default_factory=list)
+
+
+def _drop_retrieval_session(session_id: str):
+    entry = retrieval_sessions.pop(session_id, None)
+    if entry:
+        entry["rag"].close()
+
+
+def _get_retrieval_session(session_id: str, create: bool):
+    with retrieval_lock:
+        now = time.monotonic()
+        for key, entry in list(retrieval_sessions.items()):
+            if now - entry["used"] > RETRIEVAL_TTL_SECONDS:
+                _drop_retrieval_session(key)
+        if session_id not in retrieval_sessions:
+            if not create:
+                return None
+            while len(retrieval_sessions) >= RETRIEVAL_MAX_SESSIONS:
+                _drop_retrieval_session(min(retrieval_sessions, key=lambda k: retrieval_sessions[k]["used"]))
+            retrieval_sessions[session_id] = {"rag": SessionRAG(), "files": [], "used": now}
+        entry = retrieval_sessions[session_id]
+        entry["used"] = now
+        return entry
+
+
+# A plain function so FastAPI runs the blocking embedding calls in a worker thread.
+@router.post("/rag_retrieve")
+def rag_retrieve(body: RetrieveRequest):
+    entry = _get_retrieval_session(body.sessionId, create=bool(body.files))
+    if entry is None:
+        return JSONResponse({"error": "session_expired"}, status_code=410)
+
+    errors = []
+    for info in body.files:
+        name = "<invalid file>"
+        try:
+            name = os.path.basename(info["fileName"])
+            if name in entry["files"]:
+                continue
+            storage, _, _ = base64_to_file(info["fileData"], name, info.get("fileType", ""))
+            result = entry["rag"].add_file(file=storage)
+            if result["success"]:
+                entry["files"].append(name)
+            else:
+                errors.append(f"{name}: {result.get('error')}")
+        except Exception as exc:
+            errors.append(f"{name}: {exc}")
+
+    if not entry["files"]:
+        return JSONResponse({"error": " | ".join(errors) or "No readable documents"}, status_code=400)
+
+    try:
+        chunks = entry["rag"].retrieve(body.query)
+    except Exception as exc:
+        logger.error("Retrieval failed: %s", exc, exc_info=True)
+        return JSONResponse({"error": "Retrieval failed"}, status_code=500)
+
+    return JSONResponse({"chunks": chunks, "files": entry["files"], "errors": errors})
 
 
 @router.post("/local_rag_chain")

@@ -25,7 +25,9 @@ import {
   searchHN
 } from './searchProviders.js';
 
-const RAG_ENDPOINT = 'https://chatucy.cs.ucy.ac.cy/api/rag_chain';
+const RAG_ENDPOINT = 'https://chatucy.cs.ucy.ac.cy/api/rag_retrieve';
+// Maps a chat to its random server-side document session.
+const SERVER_RAG_SESSIONS_KEY = 'chatucy:server-rag-sessions';
 const LLM_MAX_RETRIES = 2;
 const TOOL_RESULT_CHAR_LIMIT = 8000;
 const MODEL_CAPABILITY_CACHE_TTL_MS = 5 * 60 * 1000;
@@ -213,28 +215,20 @@ export async function askAgent(
   mode = 'agent',
   handlers = {}
 ) {
-  const hasNonImageUpload = Array.isArray(uploadedFile)
-    ? uploadedFile.some(file => file && !file.type.startsWith('image/'))
-    : (uploadedFile && !uploadedFile.type.startsWith('image/'));
-  if (hasNonImageUpload) {
-    const nonImageFiles = Array.isArray(uploadedFile)
-      ? uploadedFile.filter(file => file && !file.type.startsWith('image/'))
-      : [uploadedFile];
-    if (nonImageFiles.length > 0) {
-      return handleRagChain(userMessage, model, nonImageFiles, conversationHistory, sessionId);
-    }
-  }
-
-  if (uploadedFile && !Array.isArray(uploadedFile) && !uploadedFile.type.startsWith('image/')) {
-    return handleRagChain(userMessage, model, uploadedFile, conversationHistory, sessionId);
-  }
+  const uploads = [].concat(uploadedFile || []).filter(Boolean);
+  const documents = uploads.filter(file => !file.type.startsWith('image/'));
+  const images = uploads.filter(file => file.type.startsWith('image/'));
+  // Heavy RAG: the server only finds the relevant text; the chosen provider answers.
+  const promptText = handlers?.serverRagAllowed === false && !documents.length
+    ? userMessage
+    : await addServerDocumentContext(userMessage, documents, sessionId, handlers?.abortSignal);
 
   const modelSupportsTooling = await supportsToolsFromProvider(model);
   const hasAvailableTools = Array.isArray(toolSchemas) && toolSchemas.length > 0;
   const normalizedMode = mode === 'agent' ? 'agent' : 'ask';
 
   let messages = buildSteeringPrompts(normalizedMode, toolSchemas);
-  messages = messages.concat(await buildMessages(conversationHistory, userMessage, uploadedFile));
+  messages = messages.concat(await buildMessages(conversationHistory, promptText, images.length ? images : null));
 
   if (normalizedMode === 'ask' || !modelSupportsTooling || !hasAvailableTools) {
     return runMiniSearchLoop(messages, model, userMessage, {
@@ -1074,62 +1068,61 @@ function dispatchBrowserSessionEvent(eventName, detail) {
   window.dispatchEvent(new CustomEvent(eventName, { detail }));
 }
 
-async function handleRagChain(userMessage, model, file, conversationHistory = [], sessionId = null) {
-  const files = Array.isArray(file) ? file.filter(Boolean) : [file];
-  const filePayloads = await Promise.all(files.map(async (currentFile) => ({
-    fileData: await fileToBase64(currentFile),
-    fileName: currentFile.name,
-    fileType: currentFile.type || 'application/octet-stream'
-  })));
-  if (!sessionId) {
-    sessionId = `rag_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
+function readServerRagSessions() {
+  try {
+    return JSON.parse(localStorage.getItem(SERVER_RAG_SESSIONS_KEY) || '{}') || {};
+  } catch {
+    return {};
   }
+}
 
-  // chat-app.js excludes the newest user message before calling askAgent.
-  // The backend must receive the current question as well as prior turns.
-  const messages = [
-    ...(Array.isArray(conversationHistory) ? conversationHistory : []),
-    { role: 'user', content: userMessage }
-  ];
+function writeServerRagSession(chatId, serverId) {
+  const sessions = readServerRagSessions();
+  if (serverId) sessions[chatId] = serverId;
+  else delete sessions[chatId];
+  try {
+    localStorage.setItem(SERVER_RAG_SESSIONS_KEY, JSON.stringify(sessions));
+  } catch {
+    // Follow-up questions then need the file attached again.
+  }
+}
 
+async function addServerDocumentContext(question, documents, chatId, signal) {
+  const known = chatId ? readServerRagSessions()[chatId] : null;
+  if (!documents.length && !known) return question;
+
+  const serverId = known || crypto.randomUUID();
+  const files = await Promise.all(documents.map(async file => ({
+    fileData: await fileToBase64(file),
+    fileName: file.name,
+    fileType: file.type || 'application/octet-stream'
+  })));
   const response = await fetch(RAG_ENDPOINT, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      model,
-      messages,
-      sessionId,
-      files: filePayloads
-    })
-  });
+    signal: signal || undefined,
+    body: JSON.stringify({ sessionId: serverId, query: question, files })
+  }).catch(error => ({ ok: false, status: 0, json: async () => ({ error: error.message }) }));
 
+  const payload = await response.json().catch(() => ({}));
   if (!response.ok) {
-    throw new Error(`RAG Error: ${response.status} ${response.statusText}`);
-  }
-
-  const rawText = await response.text();
-  if (!rawText.trim()) {
-    throw new Error('RAG backend returned an empty response');
-  }
-
-  let text = rawText;
-  try {
-    const payload = JSON.parse(rawText);
-    if (typeof payload?.response === 'string') {
-      text = payload.response;
-    } else if (typeof payload?.text === 'string') {
-      text = payload.text;
+    if (chatId) writeServerRagSession(chatId, null);
+    if (response.status === 410) {
+      throw new Error('The server no longer has your documents. Attach them again, or send again to continue without them.');
     }
-  } catch {
-    // The streaming endpoint normally returns plain text.
+    const hint = documents.length ? '' : ' Send again to continue without the documents.';
+    throw new Error(`Document search failed: ${payload.error || response.status}.${hint}`);
   }
 
-  return {
-    text,
-    finishReason: 'completed',
-    toolCalls: [],
-    usage: null
-  };
+  if (chatId) writeServerRagSession(chatId, serverId);
+  const warnings = (payload.errors || []).length ? `\nFiles that could not be read: ${payload.errors.join('; ')}` : '';
+  return `Use these excerpts from the user's documents to answer. If they do not contain the answer, say so.${warnings}
+
+<documents>
+${(payload.chunks || []).join('\n\n---\n\n')}
+</documents>
+
+Question: ${question}`;
 }
 
 function fileToBase64(file) {
