@@ -421,14 +421,11 @@ function hydrateMessageFromPersistence(msg) {
 }
 
 function chatApp() {
-    // Initialize sidebar state from localStorage or based on screen size
+    // Below 1024px the sidebar is a drawer over the chat, so it always starts closed.
+    // On desktop it starts open unless the user closed it.
     const getSavedSidebarState = () => {
-        const saved = localStorage.getItem('sidebar_open');
-        if (saved !== null) {
-            return saved === 'true';
-        }
-        // Default: open on desktop, closed on mobile
-        return typeof window !== 'undefined' && window.innerWidth >= 1024;
+        if (typeof window === 'undefined' || window.innerWidth < 1024) return false;
+        return localStorage.getItem('sidebar_open') !== 'false';
     };
     
     return {
@@ -908,6 +905,8 @@ function chatApp() {
             const shouldAutoOpenOnboarding = !localStorage.getItem(ONBOARDING_STORAGE_KEY);
             // Watch for sidebar state changes and persist to localStorage
             this.$watch('sidebarOpen', (value) => {
+                // Remember only the user's desktop choice, not what the tour or the drawer do.
+                if (window.innerWidth < 1024 || this.onboarding.open) return;
                 localStorage.setItem('sidebar_open', value.toString());
             });
             const pwaEvents = getEventManager('chat-app-pwa-install');
@@ -1114,7 +1113,7 @@ function chatApp() {
                 localStorage.setItem(ONBOARDING_STORAGE_KEY, '1');
             }
 
-            if (window.innerWidth < 1024 && typeof this.onboarding.sidebarStateBeforeTour === 'boolean') {
+            if (typeof this.onboarding.sidebarStateBeforeTour === 'boolean') {
                 this.sidebarOpen = this.onboarding.sidebarStateBeforeTour;
             }
 
@@ -3293,6 +3292,15 @@ function chatApp() {
                 id.includes('mxbai-embed');
         },
 
+        async isServerRagAvailable() {
+            try {
+                const response = await fetch(`${API_BASE_URL}/get_models`, { signal: AbortSignal.timeout(2500) });
+                return response.ok;
+            } catch {
+                return false;
+            }
+        },
+
         filterChatModels(models) {
             const list = Array.isArray(models) ? models : [];
             const filtered = list.filter(model => !this.isEmbeddingOnlyModel(model));
@@ -4041,7 +4049,7 @@ function chatApp() {
                     ...chat,
                     id: makeId(`chati${idx}`),
                     workspaceId: importedWorkspaceId,
-                    privateStoreEnabled: typeof chat.privateStoreEnabled === 'boolean' ? chat.privateStoreEnabled : false,
+                    privateStoreEnabled: typeof chat.privateStoreEnabled === 'boolean' ? chat.privateStoreEnabled : true,
                     localDocumentRefs: Array.isArray(chat.localDocumentRefs) ? chat.localDocumentRefs : [],
                     createdAt: new Date().toISOString(),
                     updatedAt: new Date().toISOString()
@@ -4374,6 +4382,12 @@ function chatApp() {
             const ragTraceId = this.makeRagTraceId(sessionId);
             const activeModelId = this.selectedModel;
             this.setModelStatus(activeModelId, 'loading');
+            // With Privacy off, documents go to the server. If it is down, keep them in the browser.
+            const hasQueuedDocument = this.uploadedFiles.some(entry => entry?.file && !entry.file.type.startsWith('image/'));
+            if (hasQueuedDocument && !this.localRagEnabled && !(await this.isServerRagAvailable())) {
+                this.localRagEnabled = true;
+                this.localRagStatusText = 'Server unavailable: Privacy turned on, documents stay in your browser.';
+            }
             const hasSessionPrivateDocs = this.getSessionDocumentRefs(sessionId).length > 0;
             const hasWorkspaceSharedDocs = this.getWorkspaceDocumentRefs(this.getCurrentWorkspaceIdForSession(sessionId)).length > 0;
             const needsLocalRagEngine = this.localRagEnabled || hasSessionPrivateDocs || hasWorkspaceSharedDocs;
@@ -4651,6 +4665,8 @@ function chatApp() {
                     sessionId,
                     canUseAgent ? 'agent' : 'ask',
                     {
+                        // Privacy on means no question or document goes to the server.
+                        serverRagAllowed: !this.localRagEnabled,
                         thinkingEnabled: this.thinkingEnabled === true,
                         thinkingSupported: this.selectedModelSupportsThinking(activeModelId),
                         abortSignal: requestAbortController.signal,

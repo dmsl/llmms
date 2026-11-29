@@ -227,6 +227,25 @@ class SessionRAG:
                 "doc_id": doc_id
             }
     
+    def retrieve(self, query: str, top_k: int = 5, n_candidates: int = 15) -> List[str]:
+        """Return the most relevant chunks without generating an answer."""
+        total = self.collection.count()
+        if not total:
+            return []
+        query_embedding = get_ollama_embedding(query, model=self.embedding_model)
+        results = self.collection.query(
+            query_embeddings=[query_embedding],
+            n_results=min(n_candidates, total),
+            include=["documents", "embeddings"],
+        )
+        return MMRRetriever.rerank(
+            query_vec=query_embedding,
+            doc_vecs=results["embeddings"][0],
+            docs=results["documents"][0],
+            top_k=top_k,
+            lambda_param=0.7,
+        )
+
     def ask(
         self,
         query: str,

@@ -45,6 +45,8 @@
     <script src="../vendor/mammoth/mammoth.browser.min.js"></script>
     
     <!-- Marked.js for Markdown parsing -->
+    <script src="../vendor/dompurify/purify.min.js"></script>
+    <script src="../js/safe-html.js"></script>
     <script src="../vendor/marked/marked.umd.js"></script>
 
     <!-- KaTeX for inline and display equations -->
@@ -411,6 +413,13 @@
             bottom: var(--chat-effective-bottom) !important;
             padding-bottom: var(--chat-input-bottom-gap) !important;
             transform: translateZ(0);
+        }
+
+        /* Desktop: the sidebar takes width, so keep the composer inside the chat area. */
+        @media (min-width: 1024px) {
+            #input-area {
+                position: absolute;
+            }
         }
 
         .workspace-details-screen {
@@ -1886,7 +1895,7 @@
                                         <span style="font-size:0.6rem; letter-spacing:0.16em; text-transform:uppercase; color:var(--muted);" x-text="message.model"></span>
                                     </div>
                                     <!-- Plain content -->
-                                    <div class="md-content" x-html="message.content"></div>
+                                    <div class="md-content" x-html="window.safeHtml(message.content)"></div>
                                     <div x-show="message.finishReason === 'stopped'"
                                          style="margin-top:4px; font-size:0.68rem; color:#9ca3af;">
                                         Stopped.
@@ -2557,17 +2566,19 @@
          renderTools();
       });
 
+      const esc = value => String(value ?? '').replace(/[&<>"']/g, ch => `&#${ch.charCodeAt(0)};`);
+
       function renderTools() {
          const reg = getRegistry();
          list.innerHTML = "";
          for (const serverUrl in reg) {
             const server = reg[serverUrl];
-            list.innerHTML += `<div style="margin-top:8px;"><strong>${serverUrl}</strong></div>`;
+            list.innerHTML += `<div style="margin-top:8px;"><strong>${esc(serverUrl)}</strong></div>`;
             for (const tool of server.tools) {
                list.innerHTML += `
                   <div style="margin-left:10px;">
-                     <input type="checkbox" ${tool.enabled ? "checked" : ""} data-server="${serverUrl}" data-tool="${tool.name}" style="margin-right:4px;">
-                     <span style="word-break:break-word;">${tool.name}</span>
+                     <input type="checkbox" ${tool.enabled ? "checked" : ""} data-server="${esc(serverUrl)}" data-tool="${esc(tool.name)}" style="margin-right:4px;">
+                     <span style="word-break:break-word;">${esc(tool.name)}</span>
                   </div>
                `;
             }

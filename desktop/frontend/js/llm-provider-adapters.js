@@ -20,6 +20,18 @@ const ALLOWED_OLLAMA_MODELS = Object.freeze([
   'lfm2.5:latest',
   'qwen3.5:2b'
 ]);
+const OWN_SERVER_HOSTS = Object.freeze(['chatucy.cs.ucy.ac.cy', 'www.chatucy.cs.ucy.ac.cy']);
+
+// The allowlist limits what our shared server offers. Other servers list everything.
+function isOwnServer(baseUrl) {
+  try {
+    const fallback = globalThis.location?.origin || 'http://localhost';
+    return OWN_SERVER_HOSTS.includes(new URL(baseUrl || fallback, fallback).hostname);
+  } catch {
+    return false;
+  }
+}
+
 const modelListCache = new Map();
 const toolProbeCache = new Map();
 
@@ -292,6 +304,7 @@ function buildHeaders(settings, extraHeaders = {}) {
 
   if (settings.providerType === PROVIDER_TYPES.ANTHROPIC) {
     headers['anthropic-version'] = settings.anthropicVersion;
+    headers['anthropic-dangerous-direct-browser-access'] = 'true';
     if (settings.authToken) {
       headers['x-api-key'] = settings.authToken;
     }
@@ -307,6 +320,7 @@ function buildBrowserSafeJsonPostHeaders(settings, extraHeaders = {}) {
 
   if (settings.providerType === PROVIDER_TYPES.ANTHROPIC) {
     headers['anthropic-version'] = settings.anthropicVersion;
+    headers['anthropic-dangerous-direct-browser-access'] = 'true';
     if (settings.authToken) {
       headers['x-api-key'] = settings.authToken;
     }
@@ -770,9 +784,9 @@ async function listOpenAICompatibleModels(settings) {
     .map(entry => normalizeOpenAICompatibleDescriptor(settings, entry))
     .filter(entry => !!entry.id);
   const modelsById = new Map(models.map(model => [model.id, model]));
-  const allowedModels = ALLOWED_OLLAMA_MODELS
-    .map(modelId => modelsById.get(modelId))
-    .filter(Boolean);
+  const allowedModels = isOwnServer(settings.baseUrl)
+    ? ALLOWED_OLLAMA_MODELS.map(modelId => modelsById.get(modelId)).filter(Boolean)
+    : models;
 
   return enrichModelsFromOllamaShow(settings, allowedModels);
 }
@@ -867,9 +881,9 @@ async function listOllamaModels(settings) {
     const entriesById = new Map(
       fetchedEntries.map(entry => [entry?.name || entry?.model || entry?.id, entry])
     );
-    const entries = ALLOWED_OLLAMA_MODELS
-      .map(modelId => entriesById.get(modelId))
-      .filter(Boolean);
+    const entries = isOwnServer(settings.baseUrl)
+      ? ALLOWED_OLLAMA_MODELS.map(modelId => entriesById.get(modelId)).filter(Boolean)
+      : fetchedEntries;
     const remoteModelIds = entries
       .map(entry => entry?.name || entry?.model || entry?.id)
       .filter(Boolean);
@@ -970,10 +984,7 @@ async function probeOpenAIToolSupport(settings, modelId) {
 async function probeAnthropicToolSupport(settings, modelId) {
   const response = await fetch(resolveAnthropicMessagesUrl(settings.baseUrl), {
     method: 'POST',
-    headers: buildHeaders(settings, {
-      'Content-Type': 'application/json',
-      'anthropic-dangerous-direct-browser-access': 'false'
-    }),
+    headers: buildHeaders(settings, { 'Content-Type': 'application/json' }),
     body: JSON.stringify({
       model: modelId,
       max_tokens: 32,

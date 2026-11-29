@@ -126,8 +126,6 @@ try:
             manage_history,
             model,
             llmms,
-            session_rag,
-            mcp_agent,
             structured_output,
         )
 
@@ -136,8 +134,6 @@ try:
         app.include_router(manage_history.router)
         app.include_router(model.router)
         app.include_router(llmms.router)
-        app.include_router(session_rag.router)
-        app.include_router(mcp_agent.router)
         app.include_router(structured_output.router)
         logger.info("Successfully included all additional API routers")
     except ImportError as e:
