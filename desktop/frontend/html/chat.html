@@ -164,6 +164,15 @@
         .file-card--failed .file-state { color: #c62828; }
         @media (prefers-reduced-motion: reduce) { .file-thumb--waiting .file-shade { animation: none; } .file-shade { transition: none; } }
 
+        .tool-ask { position: fixed; inset: 0; z-index: 1400; display: flex; align-items: center; justify-content: center; padding: 16px; background: rgba(0, 0, 0, 0.45); }
+        .tool-ask-panel { width: 100%; max-width: 440px; padding: 16px; border: 1px solid var(--border); border-radius: 14px; background: linear-gradient(var(--surface-elevated), var(--surface-elevated)), var(--bg); color: var(--text); }
+        .tool-ask-panel h3 { margin: 0 0 6px; font-size: 1rem; font-weight: 600; color: var(--text-strong); }
+        .tool-ask-panel p { margin: 0 0 8px; font-size: 0.85rem; }
+        .tool-ask-panel pre { max-height: 200px; overflow: auto; margin: 0 0 12px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); font-size: 0.75rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+        .tool-ask-panel div { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+
+        .tool-desc { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+
         .welcome { max-width: 640px; margin: 0 auto; padding: 8vh 4px 24px; text-align: center; color: var(--text); }
         .welcome h2 { font-size: 1.5rem; font-weight: 600; margin: 0 0 8px; color: var(--text-strong); }
         .welcome p { margin: 0 0 20px; color: var(--muted); font-size: 0.95rem; }
@@ -1299,6 +1308,22 @@
 
 <body class="h-screen overflow-hidden font-sans antialiased" x-data="chatApp()" @keydown.window="handleShortcut($event)" style="background:var(--bg); color:var(--text); height:var(--chat-vh); min-height:var(--chat-vh);">
 
+    <!-- A tool is about to run: the user decides -->
+    <template x-if="toolRequest">
+        <div class="tool-ask" role="alertdialog" aria-modal="true" aria-label="Allow tool">
+            <div class="tool-ask-panel">
+                <h3>Allow this tool to run?</h3>
+                <p><strong x-text="toolRequest.title"></strong> from <strong x-text="toolRequest.server"></strong></p>
+                <pre x-text="toolRequest.text"></pre>
+                <div>
+                    <button type="button" class="ds-btn plain-btn" @click="toolRequest.answer(false)">Deny</button>
+                    <button type="button" class="ds-btn plain-btn" @click="toolRequest.answer('chat')">Always in this chat</button>
+                    <button type="button" class="ds-btn ds-btn--solid plain-btn" @click="toolRequest.answer('once')">Allow once</button>
+                </div>
+            </div>
+        </div>
+    </template>
+
     <!-- The passage behind a [n] citation -->
     <template x-if="citationPopup">
         <div class="citation-popup" role="dialog" aria-label="Cited passage" :style="citationPopup.style"
@@ -2052,6 +2077,10 @@
                                         x-effect="message.content; message.sources; message.isStreaming || $nextTick(() => { decorateCodeBlocks($el); linkCitations($el, message.sources); })"></div>
                                     <div x-show="message.finishReason === 'interrupted'" style="margin-top:4px; font-size:0.68rem; color:#9ca3af;">
                                         Interrupted before it finished.
+                                    </div>
+                                    <div x-show="message.toolsUsed?.length" style="margin-top:4px; font-size:0.68rem; color:var(--muted);">
+                                        <i class="fas fa-wrench" aria-hidden="true"></i>
+                                        <span x-text="`Used tools: ${(message.toolsUsed || []).join(', ')}`"></span>
                                     </div>
                                     <div x-show="message.contextNote" style="margin-top:4px; font-size:0.68rem; color:var(--muted);">
                                         <span x-text="message.contextNote"></span>
@@ -2815,13 +2844,14 @@
             x-transition:leave-start="opacity-100 scale-100"
             x-transition:leave-end="opacity-0 scale-95"
             class="chatucy-modal-panel"
-            style="background:var(--surface-elevated); border:1px solid var(--border); border-radius:14px; box-shadow:0 8px 40px rgba(106,66,194,0.18); max-width:640px; width:100%; max-height:85vh; overflow:hidden; display:flex; flex-direction:column;">
+            role="dialog" aria-modal="true" aria-label="Settings"
+            style="background:linear-gradient(var(--surface-elevated), var(--surface-elevated)), var(--bg); border:1px solid var(--border); border-radius:14px; box-shadow:0 8px 40px rgba(106,66,194,0.18); max-width:640px; width:100%; max-height:85vh; overflow:hidden; display:flex; flex-direction:column;">
 
             <!-- Header -->
             <div style="display:flex; align-items:center; justify-content:space-between; padding:14px 18px; border-bottom:1px solid var(--border); flex-shrink:0;">
                 <h3 style="font-family:'Space Grotesk',sans-serif; font-size:0.95rem; font-weight:600; color:var(--text-strong); display:flex; align-items:center; gap:7px; margin:0;">
                     <i class="fas fa-cog" style="color:var(--accent); font-size:0.8rem;"></i>
-                    MCP Configuration
+                    Settings
                 </h3>
                 <button @click="mcpConfigModal.show = false" class="ds-icon-btn" style="width:28px; height:28px;">
                     <i class="fas fa-times" style="font-size:0.75rem;"></i>
@@ -2837,7 +2867,7 @@
                 <button
                     @click="mcpConfigModal.activeTab = 'mcp'"
                     :style="mcpConfigModal.activeTab === 'mcp' ? 'color:var(--accent); background:rgba(106,66,194,0.08); border-color:rgba(106,66,194,0.22); box-shadow:inset 0 -2px 0 var(--accent);' : 'color:var(--muted); background:transparent; border-color:transparent;'"
-                    style="padding:8px 14px; font-size:0.8rem; font-weight:500; border:1px solid transparent; border-bottom:none; border-top-left-radius:2px; border-top-right-radius:2px; cursor:pointer; transition:color 0.15s, background 0.15s, border-color 0.15s;">MCP Config</button>
+                    style="padding:8px 14px; font-size:0.8rem; font-weight:500; border:1px solid transparent; border-bottom:none; border-top-left-radius:2px; border-top-right-radius:2px; cursor:pointer; transition:color 0.15s, background 0.15s, border-color 0.15s;">MCP servers</button>
             </div>
 
             <!-- Scrollable body -->
@@ -3025,15 +3055,16 @@
                                 </div>
                                 <div>
                                     <label style="display:block; font-size:0.66rem; text-transform:uppercase; letter-spacing:0.08em; color:var(--muted); margin-bottom:3px;">URL</label>
-                                    <input type="text" x-model="mcpConfigModal.newServerForm.url" placeholder="wss://example.com/mcp"
+                                    <input type="text" x-model="mcpConfigModal.newServerForm.url" placeholder="https://example.com/mcp"
                                         style="width:100%; padding:6px 9px; background:var(--surface-elevated); border:1px solid var(--border); border-radius:10px; font-size:0.78rem; color:var(--text); outline:none; box-sizing:border-box;"
                                         onfocus="this.style.borderColor='var(--accent)'" onblur="this.style.borderColor='var(--border)'">
-                                    <p style="font-size:0.64rem; color:var(--muted); margin:2px 0 0;">ws:// or wss://</p>
+                                    <p style="font-size:0.64rem; color:var(--muted); margin:2px 0 0;">The server's MCP endpoint (https://). It must allow requests from this site.</p>
                                 </div>
-                                <label style="display:flex; align-items:center; gap:8px; padding:6px 9px; background:var(--surface-elevated); border:1px solid var(--border); border-radius:10px; cursor:pointer;">
-                                    <input type="checkbox" x-model="mcpConfigModal.newServerForm.autoConnect" style="accent-color:var(--accent); width:14px; height:14px;">
-                                    <span style="font-size:0.76rem; color:var(--text);">Auto-connect</span>
-                                </label>
+                                <div>
+                                    <label style="display:block; font-size:0.72rem; color:var(--muted); margin-bottom:3px;">Access token (optional)</label>
+                                    <input type="password" autocomplete="off" x-model="mcpConfigModal.newServerForm.authToken" placeholder="Sent as a Bearer token"
+                                        style="width:100%; padding:6px 9px; background:var(--surface-elevated); border:1px solid var(--border); border-radius:10px; font-size:0.78rem; color:var(--text); outline:none; box-sizing:border-box;">
+                                </div>
                                 <div x-show="mcpConfigModal.newServerForm.error" style="padding:6px 9px; background:rgba(255,45,45,0.07); border:1px solid rgba(255,45,45,0.2); border-radius:10px;">
                                     <span style="font-size:0.74rem; color:#ff2d2d;" x-text="mcpConfigModal.newServerForm.error"></span>
                                 </div>
@@ -3046,7 +3077,7 @@
 
                         <!-- Server list -->
                         <div style="display:flex; flex-direction:column; gap:5px;">
-                            <template x-for="(server, idx) in mcpConfigModal.servers" :key="idx">
+                            <template x-for="(server, idx) in mcpConfigModal.servers" :key="server.name || idx">
                                 <div style="border:1px solid var(--border); border-radius:12px; padding:8px 10px; background:rgba(106,66,194,0.02);">
                                     <div style="display:flex; align-items:flex-start; justify-content:space-between; gap:10px;">
                                         <div style="flex:1;">
@@ -3055,19 +3086,17 @@
                                                     <input type="checkbox" x-model="server.enabled" @change="mcpConfigModal.toggleWebServerEnabled(server)" style="accent-color:var(--accent); width:13px; height:13px;">
                                                     <span style="font-size:0.72rem; color:var(--text);">Enabled</span>
                                                 </label>
-                                                <input type="checkbox" x-model="server.autoConnect" :disabled="window.desktop?.isElectron" @change="mcpConfigModal.setWebServerAutoConnect(server)" style="accent-color:var(--accent); width:13px; height:13px;">
-                                                <span style="font-size:0.72rem; color:var(--muted);">Auto</span>
                                             </div>
                                             <div style="font-size:0.8rem; color:var(--text); display:flex; align-items:center; gap:6px;">
-                                                <!-- live connection status dot -->
-                                                <span :style="window.mcpBrowserClient?.isConnected(server.name) ? 'width:7px;height:7px;border-radius:50%;background:#22c55e;display:inline-block;flex-shrink:0' : 'width:7px;height:7px;border-radius:50%;background:var(--accent);display:inline-block;flex-shrink:0'"
-                                                      :title="window.mcpBrowserClient?.isConnected(server.name) ? 'Connected' : 'Disconnected'"></span>
+                                                <span aria-hidden="true" style="width:7px; height:7px; border-radius:50%; display:inline-block; flex-shrink:0;"
+                                                      :style="{ background: mcpConfigModal.serverStatus(server.name).startsWith('Connected') ? '#22c55e' : 'var(--muted)' }"></span>
                                                 <span x-text="server.name"></span>
-                                                <span x-show="server.type" style="padding:2px 8px; background:rgba(106,66,194,0.1); color:var(--accent); border-radius:999px; font-size:0.68rem;" x-text="server.type"></span>
+                                                <span x-show="window.desktop?.isElectron && server.type" style="padding:2px 8px; background:rgba(106,66,194,0.1); color:var(--accent); border-radius:999px; font-size:0.68rem;" x-text="server.type"></span>
                                             </div>
                                             <template x-if="server.url">
                                                 <div style="font-size:0.66rem; color:var(--muted); margin-top:1px; word-break:break-all;" x-text="server.url"></div>
                                             </template>
+                                            <div x-show="!window.desktop?.isElectron" style="font-size:0.7rem; margin-top:3px; color:var(--text);" x-text="mcpConfigModal.serverStatus(server.name)"></div>
                                         </div>
                                         <button @click="window.desktop?.isElectron ? mcpConfigModal.servers.splice(idx, 1) : mcpConfigModal.removeWebServer(server.name)"
                                             class="ds-icon-btn"
@@ -3099,7 +3128,7 @@
                                                             <input type="checkbox" x-model="tool.enabled" @change="mcpConfigModal.onToolToggle(tool)" style="accent-color:var(--accent); width:13px; height:13px; margin-top:2px; flex-shrink:0;">
                                                             <div>
                                                                 <div style="font-size:0.76rem; color:var(--text-strong); font-weight:500;" x-text="tool.name"></div>
-                                                                <div style="font-size:0.64rem; color:var(--muted); margin-top:1px;" x-text="tool.description || ''"></div>
+                                                                <div style="font-size:0.64rem; color:var(--muted); margin-top:1px;" x-text="tool.description || ''" :title="tool.description" class="tool-desc"></div>
                                                             </div>
                                                         </label>
                                                     </template>
@@ -3119,7 +3148,7 @@
                             No servers
                         </div>
 
-                        <div style="margin-top:8px; padding:8px 10px; background:rgba(106,66,194,0.05); border:1px solid var(--border); border-radius:12px; font-size:0.72rem; color:var(--muted);">
+                        <div x-show="window.desktop?.isElectron" style="margin-top:8px; padding:8px 10px; background:rgba(106,66,194,0.05); border:1px solid var(--border); border-radius:12px; font-size:0.72rem; color:var(--muted);">
                             <strong style="color:var(--text-strong);">Servers:</strong> <span x-text="mcpConfigModal.servers.length"></span>
                             <span x-show="!window.desktop?.isElectron"> &nbsp;·&nbsp; Web</span>
                             <span x-show="window.desktop?.isElectron"> &nbsp;·&nbsp; Desktop</span>
@@ -3127,41 +3156,6 @@
                     </div>
                 </template>
 
-                <!-- MCP Tools Section (legacy hidden; tools now live inside each server card) -->
-                <template x-if="false">
-                    <div>
-                        <div style="font-size:0.78rem; color:var(--text-strong); font-weight:600; margin:12px 0 8px;">Available Tools</div>
-                        <div style="display:flex; flex-direction:column; gap:10px;">
-                            <template x-for="(server, serverName) in mcpConfigModal.toolsByServer" :key="serverName">
-                                <div style="border:1px solid var(--border); border-radius:12px; padding:10px 12px; background:rgba(106,66,194,0.02);">
-                                    <div style="display:flex; align-items:center; gap:8px; margin-bottom:8px; padding-bottom:8px; border-bottom:1px solid var(--border);">
-                                        <div style="flex:1;">
-                                            <div style="font-size:0.82rem; font-weight:600; color:var(--text-strong);" x-text="serverName"></div>
-                                            <div style="font-size:0.68rem; color:var(--muted); text-transform:capitalize;" x-text="'Type: ' + (server.type || 'unknown')"></div>
-                                        </div>
-                                        <span style="padding:2px 8px; background:rgba(106,66,194,0.1); color:var(--accent); border-radius:999px; font-size:0.68rem;" x-text="(server.tools?.length || 0) + ' tools'"></span>
-                                    </div>
-                                    <div style="display:flex; flex-direction:column; gap:4px;">
-                                        <template x-for="(tool, idx) in server.tools" :key="idx">
-                                            <label style="display:flex; align-items:flex-start; gap:8px; padding:7px 10px; border:1px solid var(--border); border-radius:10px; cursor:pointer; background:var(--surface-elevated);">
-                                                <input type="checkbox" x-model="tool.enabled" @change="mcpConfigModal.onToolToggle(tool)" style="accent-color:var(--accent); width:13px; height:13px; margin-top:2px; flex-shrink:0;">
-                                                <div>
-                                                    <div style="font-size:0.8rem; color:var(--text-strong); font-weight:500;" x-text="tool.name"></div>
-                                                    <div style="font-size:0.68rem; color:var(--muted); margin-top:1px;" x-text="tool.description || 'No description'"></div>
-                                                </div>
-                                            </label>
-                                        </template>
-                                    </div>
-                                    <div x-show="!server.tools || server.tools.length === 0" style="text-align:center; padding:10px; font-size:0.78rem; color:var(--muted);">No tools for this server</div>
-                                </div>
-                            </template>
-                        </div>
-                        <div x-show="Object.keys(mcpConfigModal.toolsByServer).length === 0" style="text-align:center; padding:24px 0; color:var(--muted); font-size:0.85rem;">
-                            <i class="fas fa-plug" style="font-size:1.4rem; display:block; margin-bottom:8px; opacity:0.4;"></i>
-                            No tools — connect servers first
-                        </div>
-                    </div>
-                </template>
             </div>
 
             <!-- Footer -->
@@ -3170,7 +3164,7 @@
                 <button x-show="window.desktop?.isElectron" @click="mcpConfigModal.openConfigFile()" class="ds-btn ds-btn--solid" style="flex:1; font-size:0.78rem; padding:7px 0; justify-content:center;">
                     <i class="fas fa-folder-open" style="margin-right:5px;"></i>Open Config
                 </button>
-                <button x-show="!window.desktop?.isElectron" @click="jsonEditorModal.show = true, jsonEditorModal.loadConfig()" class="ds-btn ds-btn--solid" style="flex:1; font-size:0.78rem; padding:7px 0; justify-content:center;">
+                <button x-show="!window.desktop?.isElectron && mcpConfigModal.activeTab === 'mcp'" @click="jsonEditorModal.show = true, jsonEditorModal.loadConfig()" class="ds-btn ds-btn--solid" style="flex:1; font-size:0.78rem; padding:7px 0; justify-content:center;">
                     <i class="fas fa-code" style="margin-right:5px;"></i>Edit JSON
                 </button>
             </div>

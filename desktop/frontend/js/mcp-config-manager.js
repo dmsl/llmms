@@ -12,42 +12,21 @@ class MCPConfigManager {
   }
 
   /**
-   * Migrate old configs (e.g. wss:// playwright URL → https:// SSE URL)
+   * Tidy configs saved by earlier versions.
    * Runs on every page load; idempotent.
    * @private
    */
   _migrate() {
     try {
-      const raw = localStorage.getItem(this.storageKey);
-      if (!raw) return;
-      const config = JSON.parse(raw);
-      let dirty = false;
-      for (const s of (config.servers || [])) {
-        if (s.name === 'playwright' && (s.url.startsWith('ws://') || s.url.startsWith('wss://'))) {
-          s.url  = 'https://chatucy.cs.ucy.ac.cy/mcp/playwright';
-          s.type = 'sse';
-          dirty = true;
-        }
-
-        if (typeof s.enabled !== 'boolean') {
-          s.enabled = false;
-          dirty = true;
-        }
-
-        if (typeof s.autoConnect !== 'boolean') {
-          s.autoConnect = false;
-          dirty = true;
-        }
-
-        if (!s.toolStates || typeof s.toolStates !== 'object' || Array.isArray(s.toolStates)) {
-          s.toolStates = {};
-          dirty = true;
-        }
+      const config = JSON.parse(localStorage.getItem(this.storageKey));
+      if (!config?.servers) return;
+      // The old built-in "playwright" entry pointed at an address that was never served.
+      const servers = config.servers.filter(s => !(s.url === 'https://chatucy.cs.ucy.ac.cy/mcp/playwright' && !s.enabled));
+      for (const s of servers) {
+        if (typeof s.enabled !== 'boolean') s.enabled = false;
+        if (!s.toolStates || typeof s.toolStates !== 'object' || Array.isArray(s.toolStates)) s.toolStates = {};
       }
-      if (dirty) {
-        localStorage.setItem(this.storageKey, JSON.stringify(config));
-        console.log('[MCP Config] Migrated playwright server to SSE transport');
-      }
+      localStorage.setItem(this.storageKey, JSON.stringify({ ...config, servers }));
     } catch (e) {
       console.warn('[MCP Config] Migration error:', e);
     }
@@ -58,21 +37,7 @@ class MCPConfigManager {
    */
   initializeStorage() {
     if (!localStorage.getItem(this.storageKey)) {
-      const defaultConfig = {
-        servers: [
-          {
-            name: 'playwright',
-            url: 'https://chatucy.cs.ucy.ac.cy/mcp/playwright',
-            type: 'sse',
-            autoConnect: false,
-            enabled: false,
-            toolStates: {}
-          }
-        ],
-        version: '1.0'
-      };
-      localStorage.setItem(this.storageKey, JSON.stringify(defaultConfig));
-      console.log('[MCP Config] Initialized default configuration');
+      localStorage.setItem(this.storageKey, JSON.stringify({ servers: [], version: '1.0' }));
     }
   }
 
@@ -104,8 +69,7 @@ class MCPConfigManager {
    * Add or update a server configuration
    * @param {Object} serverConfig - Server configuration
    * @param {string} serverConfig.name - Unique server name
-   * @param {string} serverConfig.url - WebSocket URL (ws:// or wss://)
-   * @param {boolean} serverConfig.autoConnect - Auto-connect on page load
+   * @param {string} serverConfig.url - MCP endpoint (https://, or ws:// for custom servers)
    * @param {string} serverConfig.description - Optional description
    */
   saveServer(serverConfig) {
@@ -128,7 +92,6 @@ class MCPConfigManager {
           enabled: typeof serverConfig.enabled === 'boolean'
             ? serverConfig.enabled
             : !!servers[existingIndex].enabled,
-          autoConnect: !!serverConfig.autoConnect,
           toolStates: {
             ...(servers[existingIndex].toolStates || {}),
             ...(serverConfig.toolStates || {})
@@ -140,7 +103,6 @@ class MCPConfigManager {
         // Add new server
         servers.push({
           ...serverConfig,
-          autoConnect: !!serverConfig.autoConnect,
           enabled: typeof serverConfig.enabled === 'boolean' ? serverConfig.enabled : false,
           toolStates: serverConfig.toolStates || {},
           createdAt: new Date().toISOString(),
@@ -188,12 +150,12 @@ class MCPConfigManager {
   }
 
   /**
-   * Get servers with autoConnect enabled
+   * Get the servers to connect on page load
    * @returns {Array}
    */
   getAutoConnectServers() {
     const servers = this.getServers();
-    return servers.filter(s => s.autoConnect === true && s.enabled === true);
+    return servers.filter(s => s.enabled === true);
   }
 
   /**
@@ -207,8 +169,7 @@ class MCPConfigManager {
 
     return this.saveServer({
       ...server,
-      enabled: !!enabled,
-      autoConnect: !!server.autoConnect && !!enabled
+      enabled: !!enabled
     });
   }
 
