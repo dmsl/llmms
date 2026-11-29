@@ -473,6 +473,7 @@ function chatApp() {
         manualScrollLock: false,
         interactionMode: 'agent',
         availableModels: [],
+        modelsLoading: true,
         legacyLocalRagEnabled: true,
         localRagManagerOpen: false,
         localRagMode: 'hybrid-fallback',
@@ -908,6 +909,8 @@ function chatApp() {
         
         async init() {
             window.chatAppState = this;
+            // Remove the loading skeleton once Alpine has applied the real state.
+            this.$nextTick(() => requestAnimationFrame(() => document.documentElement.classList.add('app-ready')));
             const shouldAutoOpenOnboarding = !localStorage.getItem(ONBOARDING_STORAGE_KEY);
             // Watch for sidebar state changes and persist to localStorage
             this.$watch('sidebarOpen', (value) => {
@@ -3387,6 +3390,7 @@ function chatApp() {
         },
         
         async loadModels() {
+            this.modelsLoading = true;
             try {
                 const models = this.filterChatModels(await loadAvailableModels());
                 this.availableModels = models.map(model => {
@@ -3466,6 +3470,7 @@ function chatApp() {
                     this.availableModels = [];
                 }
             } finally {
+                this.modelsLoading = false;
                 this.syncThinkingToggle();
             }
         },
