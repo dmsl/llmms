@@ -247,6 +247,9 @@ setup_llmms() {
     # Create uploads directory
     mkdir -p /tmp/uploads
 
+    log_info "Downloading browser search files..."
+    "$PROJECT_ROOT/scripts/fetch-rag-assets.sh" || log_warning "Browser search files missing: run scripts/fetch-rag-assets.sh later"
+
     log_success "LLM-MS setup complete (venv located in backend/app/)."
 }
 

@@ -22,3 +22,6 @@ __pycache__/
 .DS_Store
 .idea/
 .vscode/    
+# Downloaded by scripts/fetch-rag-assets.sh
+desktop/frontend/vendor/models/
+desktop/frontend/vendor/transformers/
