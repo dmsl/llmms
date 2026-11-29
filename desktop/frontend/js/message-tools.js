@@ -1,0 +1,55 @@
+// Small helpers for reading and reusing chat messages.
+
+export function formatMessageTime(isoDate) {
+    if (!isoDate) return '';
+    const date = new Date(isoDate);
+    if (Number.isNaN(date.getTime())) return '';
+    const sameDay = date.toDateString() === new Date().toDateString();
+    return date.toLocaleString(undefined, sameDay
+        ? { hour: '2-digit', minute: '2-digit' }
+        : { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+}
+
+// The markdown as the model wrote it; older saved messages only have the HTML.
+export function messagePlainText(message) {
+    if (message?.rawText) return message.rawText;
+    const html = String(message?.content || '');
+    if (message?.role === 'user') return html;
+    return new DOMParser().parseFromString(html, 'text/html').body.textContent || '';
+}
+
+function setIcon(button, iconClass) {
+    const icon = document.createElement('i');
+    icon.className = iconClass;
+    button.replaceChildren(icon);
+}
+
+function createCopyButton(pre) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'md-copy-btn';
+    button.title = 'Copy code';
+    button.setAttribute('aria-label', 'Copy code');
+    setIcon(button, 'fas fa-copy');
+    button.addEventListener('click', async () => {
+        const code = pre.querySelector('code');
+        await navigator.clipboard.writeText(code ? code.innerText : pre.innerText);
+        setIcon(button, 'fas fa-check');
+        setTimeout(() => setIcon(button, 'fas fa-copy'), 1800);
+    });
+    return button;
+}
+
+// Colours code and adds a copy button. Safe to call again on the same element.
+export function decorateCodeBlocks(container) {
+    container.querySelectorAll('pre:not([data-decorated])').forEach(pre => {
+        pre.dataset.decorated = '1';
+        const code = pre.querySelector('code');
+        // Only colour blocks that name a language we know; guessing is often wrong.
+        const language = code?.className.match(/language-([\w+#-]+)/)?.[1];
+        if (language && window.hljs?.getLanguage(language)) {
+            window.hljs.highlightElement(code);
+        }
+        pre.appendChild(createCopyButton(pre));
+    });
+}
