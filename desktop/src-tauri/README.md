@@ -7,6 +7,17 @@ The tools are in `../agent-tools` (`cargo test` there needs no system libraries)
 - Writing, editing and running commands ask first, in a native window.
 - A command you allow runs as you and is **not** confined to the folder.
 
+## How the agent works
+
+Our own code; the design was compared with the open-source agents
+[pi](https://github.com/earendil-works/pi) (MIT) and
+[Codex](https://github.com/openai/codex) (Apache-2.0). It reports bad calls back
+to the model, refuses calls from a cut-off reply, keeps the start and end of long
+output, drops old output to stay in the context, remembers calls between turns,
+and reads `AGENTS.md` or `CLAUDE.md` from the project.
+
+Unlike Codex it has **no sandbox**: approval is the only guard for commands.
+
 ## Build
 
 First fetch the document search models: `scripts/fetch-rag-assets.sh`.
@@ -27,3 +38,5 @@ Windows: install the Microsoft C++ Build Tools, then in `desktop\src-tauri`:
 - Windows: Ollama refuses the app's origin (`http://tauri.localhost`, 403), so
   requests need to go through Rust there.
 - No automatic updates or code signing.
+- No streaming or visible intermediate messages while the agent works.
+- No sandbox, no "always allow" for safe commands, no background commands.

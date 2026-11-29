@@ -28,6 +28,7 @@ export async function historyFor(messages, { includeImages = false } = {}) {
         if (!['user', 'assistant'].includes(message.role) || message.isError || message.isTyping) continue;
         let text = String(message.rawText ?? message.content ?? '');
         if (message.ocrText) text += `\n\n${message.ocrText}`;
+        if (message.toolLog?.length) text += `\n\n[Tools run for this reply]\n${message.toolLog.join('\n')}`;
 
         const images = [];
         if (includeImages && message.role === 'user') {

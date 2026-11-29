@@ -4317,6 +4317,12 @@ function chatApp() {
             });
         },
 
+        // Kept with the reply, so later turns know what was already done.
+        noteToolLog(messageId, sessionId, lines) {
+            const message = this.getMessageById(messageId, sessionId);
+            if (message) message.toolLog = [...(message.toolLog || []), ...lines].slice(-30);
+        },
+
         noteToolRun(messageId, sessionId, { server, tool, failed }) {
             const message = this.getMessageById(messageId, sessionId);
             if (!message) return;
@@ -4636,7 +4642,7 @@ function chatApp() {
                     }
                 }
                 
-                const localTools = canUseAgent ? this.desktopTools() : null;
+                const localTools = canUseAgent ? await this.desktopTools() : null;
                 if (localTools) {
                     toolSchemas = [...localTools.schemas, ...toolSchemas.filter(tool => !localTools.has(tool.name))];
                 }
@@ -4816,6 +4822,7 @@ function chatApp() {
                         modelContext: this.availableModels.find(m => m.id === activeModelId)?.contextWindow || null,
                         summary: await getSummary(sessionId).catch(() => null),
                         localTools,
+                        onToolLog: lines => this.noteToolLog(assistantMessageId, sessionId, lines),
                         confirmTool: call => this.confirmToolCall(sessionId, call, requestAbortController.signal),
                         onToolRun: run => this.noteToolRun(assistantMessageId, sessionId, run),
                         onContext: info => this.setContextNote(assistantMessageId, sessionId, info),

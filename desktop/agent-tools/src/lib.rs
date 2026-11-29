@@ -237,6 +237,12 @@ impl Workspace {
         if old.is_empty() {
             return Err("old_string is empty".into());
         }
+        if !text.contains(&old) {
+            // Models often miss trailing spaces or retype curly quotes.
+            if let Some(found) = loose_match(&text, &old)? {
+                old = found;
+            }
+        }
         match text.matches(&old).count() {
             0 => Err(format!("old_string was not found in {path}")),
             1 => {
@@ -272,13 +278,18 @@ impl Workspace {
         }
         drop(sender);
 
-        // Collect output while waiting, keeping only the end of it.
+        // Collect output while waiting. Keep its start and its end.
         let deadline = Instant::now() + Duration::from_secs(seconds);
-        let mut output = Vec::new();
+        let mut head = Vec::new();
+        let mut tail = Vec::new();
+        let mut dropped = false;
         let mut keep = |chunk: Vec<u8>| {
-            output.extend(chunk);
-            if output.len() > MAX_OUTPUT_CHARS * 2 {
-                output.drain(..output.len() - MAX_OUTPUT_CHARS);
+            let room = (MAX_OUTPUT_CHARS / 2).saturating_sub(head.len()).min(chunk.len());
+            head.extend_from_slice(&chunk[..room]);
+            tail.extend_from_slice(&chunk[room..]);
+            if tail.len() > MAX_OUTPUT_CHARS {
+                tail.drain(..tail.len() - MAX_OUTPUT_CHARS / 2);
+                dropped = true;
             }
         };
         let status = loop {
@@ -300,12 +311,12 @@ impl Workspace {
             keep(chunk);
         }
 
-        let text = String::from_utf8_lossy(&output);
-        let skip = text.chars().count().saturating_sub(MAX_OUTPUT_CHARS);
-        let mut result: String = text.chars().skip(skip).collect();
-        if skip > 0 {
-            result.insert_str(0, "[earlier output left out]\n");
+        if dropped || tail.len() > MAX_OUTPUT_CHARS / 2 {
+            tail.drain(..tail.len().saturating_sub(MAX_OUTPUT_CHARS / 2));
+            head.extend_from_slice(b"\n[... middle of the output left out ...]\n");
         }
+        head.extend_from_slice(&tail);
+        let result = String::from_utf8_lossy(&head).into_owned();
         match status {
             None => Err(format!("{result}\nStopped after {seconds} seconds")),
             Some(status) if !status.success() => Err(format!("{result}\nExit code {}", status.code().unwrap_or(-1))),
@@ -313,6 +324,39 @@ impl Workspace {
             Some(_) => Ok(result),
         }
     }
+}
+
+/// A line as compared when an exact match fails.
+fn loose(line: &str) -> String {
+    line.trim_end()
+        .chars()
+        .map(|c| match c {
+            '\u{2018}' | '\u{2019}' => '\'',
+            '\u{201C}' | '\u{201D}' => '"',
+            '\u{2013}' | '\u{2014}' => '-',
+            '\u{00A0}' => ' ',
+            other => other,
+        })
+        .collect()
+}
+
+/// The file's own text for whole lines that differ from `old` only that way.
+fn loose_match(text: &str, old: &str) -> Result<Option<String>, String> {
+    let lines: Vec<&str> = text.split_inclusive('\n').collect();
+    let wanted: Vec<String> = old.lines().map(loose).collect();
+    if wanted.is_empty() || wanted.len() > lines.len() {
+        return Ok(None);
+    }
+    let mut found = lines.windows(wanted.len()).filter(|window| window.iter().map(|line| loose(line)).eq(wanted.iter().cloned()));
+    let Some(window) = found.next() else { return Ok(None) };
+    if found.next().is_some() {
+        return Err("old_string matches several places; include more surrounding text".into());
+    }
+    let mut original = window.concat();
+    if !old.ends_with('\n') {
+        original.truncate(original.trim_end_matches(['\r', '\n']).len());
+    }
+    Ok(Some(original))
 }
 
 #[cfg(unix)]
