@@ -230,8 +230,8 @@ class SessionRAG:
     def remove_document(self, doc_id: str):
         self.collection.delete(where={"doc_id": doc_id})
 
-    def retrieve(self, query: str, top_k: int = 5, n_candidates: int = 15) -> List[str]:
-        """Return the most relevant chunks without generating an answer."""
+    def retrieve(self, query: str, top_k: int = 8, n_candidates: int = 24) -> List[Tuple[str, str]]:
+        """Return the most relevant (chunk, file name) pairs without generating an answer."""
         total = self.collection.count()
         if not total:
             return []
@@ -239,15 +239,18 @@ class SessionRAG:
         results = self.collection.query(
             query_embeddings=[query_embedding],
             n_results=min(n_candidates, total),
-            include=["documents", "embeddings"],
+            include=["documents", "embeddings", "metadatas"],
         )
-        return MMRRetriever.rerank(
+        docs = results["documents"][0]
+        names = {doc: meta.get("doc_id", "") for doc, meta in zip(docs, results["metadatas"][0])}
+        chosen = MMRRetriever.rerank(
             query_vec=query_embedding,
             doc_vecs=results["embeddings"][0],
-            docs=results["documents"][0],
+            docs=docs,
             top_k=top_k,
             lambda_param=0.7,
         )
+        return [(doc, names.get(doc, "")) for doc in chosen]
 
     def ask(
         self,
