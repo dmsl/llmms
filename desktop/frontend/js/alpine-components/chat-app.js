@@ -136,6 +136,7 @@ window.askAgent = askAgent;
 
 // API Base URL for model loading (Electron will use this to get available models)
 const API_BASE_URL = 'https://chatucy.cs.ucy.ac.cy/api';
+const LAST_MODEL_KEY = 'chatucy_last_model';
 const STORAGE_KEYS = {
     appState: 'chat_app_state_v2',
     appStateBackup: 'chat_app_state_v2_backup',
@@ -481,7 +482,9 @@ function chatApp() {
         localRagTraceSeq: 0,
         preparingSend: false,
         get localRagEnabled() {
-            return !!this.getCurrentSessionRecord?.()?.privateStoreEnabled;
+            // Before the first chat exists, show what that chat will start with.
+            const session = this.getCurrentSessionRecord?.();
+            return session ? !!session.privateStoreEnabled : true;
         },
         set localRagEnabled(value) {
             const session = this.getCurrentSessionRecord?.();
@@ -3392,7 +3395,10 @@ function chatApp() {
                 if (this.availableModels.length > 0) {
                     const selectedStillExists = this.availableModels.some(model => model.id === this.selectedModel);
                     if (!selectedStillExists) {
-                        const preferred = this.pickPreferredDefaultModel(this.availableModels);
+                        const last = localStorage.getItem(LAST_MODEL_KEY);
+                        const preferred = this.availableModels.some(model => model.id === last)
+                            ? last
+                            : this.pickPreferredDefaultModel(this.availableModels);
                         if (preferred) {
                             this.selectedModel = preferred;
                         }
@@ -4116,6 +4122,7 @@ function chatApp() {
         
         selectModel(modelId) {
             this.selectedModel = modelId;
+            try { localStorage.setItem(LAST_MODEL_KEY, modelId); } catch { /* keeps the automatic default */ }
             this.syncThinkingToggle();
             supportsToolsFromProvider(modelId).then((isToolCapable) => {
                 const model = this.availableModels.find(m => m.id === modelId);
