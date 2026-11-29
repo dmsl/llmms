@@ -2031,6 +2031,7 @@
             <!-- OLD VERSION (kept for reference): style="bottom: env(safe-area-inset-bottom, 0px);" -->
             <div id="input-area" class="absolute left-0 right-0 p-4 bottom-0 lg:bottom-0">
                 <div class="mx-auto" :style="workspaceDetailsOpen && getCurrentWorkspace() ? 'max-width:1020px;' : 'max-width:72rem;'">
+                    <div x-cloak x-show="voiceError" role="alert" x-text="voiceError" style="font-size:0.78rem; color:#c62828; margin-bottom:6px;"></div>
                     <div x-cloak x-show="matchingPrompts().length > 0" class="prompt-menu" role="listbox" aria-label="Saved prompts">
                         <template x-for="(prompt, index) in matchingPrompts()" :key="prompt.id">
                             <button type="button" role="option" :aria-selected="index === promptMenuIndex" @click="usePrompt(prompt)">
@@ -2065,7 +2066,7 @@
                         <div class="flex gap-2 items-end">
                             <textarea
                                 x-model="userInput"
-                                @input="promptMenuIndex = 0; promptMenuDismissed = false"
+                                @input="promptMenuIndex = 0; promptMenuDismissed = false; stopVoiceInput()"
                                 @keydown="handlePromptKeys($event)"
                                 @keydown.enter.prevent="handleEnter($event)"
                                 placeholder="Type your message here..."

@@ -37,7 +37,7 @@ export function chatExtras(makeId) {
         editingText: '',
 
         canEdit(message) {
-            return message.role === 'user' && !message.hasImage
+            return message.role === 'user' && !message.hasImage && !this.preparingSend
                 && !this.hasActiveResponse() && this.uploadedFiles.length === 0;
         },
 
@@ -93,7 +93,7 @@ export function chatExtras(makeId) {
             this.generation = {
                 systemPrompt: draft.systemPrompt.trim(),
                 temperature: toOptionalNumber(draft.temperature, 0, 2),
-                maxTokens: toOptionalNumber(draft.maxTokens, 1, 200000)
+                maxTokens: toOptionalNumber(Math.round(draft.maxTokens) || '', 1, 200000)
             };
             localStorage.setItem(GENERATION_SETTINGS_KEY, JSON.stringify(this.generation));
             this.loadGenerationDraft();
@@ -157,7 +157,26 @@ export function chatExtras(makeId) {
         listening: false,
         recognition: null,
         canSpeak: 'speechSynthesis' in window,
-        canListen: 'SpeechRecognition' in window || 'webkitSpeechRecognition' in window,
+        // The desktop app has the API but no speech service behind it.
+        canListen: ('SpeechRecognition' in window || 'webkitSpeechRecognition' in window) && !window.desktop?.isElectron,
+        voiceError: '',
+
+        stopReadAloud() {
+            if (this.canSpeak) window.speechSynthesis.cancel();
+            this.speakingMessageId = null;
+        },
+
+        // Detach the handlers first, so late results cannot refill the message box.
+        stopVoiceInput() {
+            if (this.recognition) {
+                this.recognition.onresult = null;
+                this.recognition.onerror = null;
+                this.recognition.onend = null;
+                this.recognition.abort();
+                this.recognition = null;
+            }
+            this.listening = false;
+        },
 
         toggleReadAloud(message) {
             const stopping = this.speakingMessageId === message.id;
@@ -177,8 +196,9 @@ export function chatExtras(makeId) {
         },
 
         toggleVoiceInput() {
+            this.voiceError = '';
             if (this.listening) {
-                this.recognition?.stop();
+                this.stopVoiceInput();
                 return;
             }
             // Some browsers send the audio to their vendor, so ask once.
@@ -196,7 +216,7 @@ export function chatExtras(makeId) {
                 this.userInput = before + Array.from(event.results, result => result[0].transcript).join('');
             };
             recognition.onerror = event => {
-                this.localRagStatusText = `Voice typing stopped: ${event.error}`;
+                this.voiceError = `Voice typing stopped: ${event.error}`;
             };
             recognition.onend = () => {
                 this.listening = false;
