@@ -18,6 +18,8 @@
       (function () {
         var t = localStorage.getItem('chatucy-theme');
         document.documentElement.dataset.theme = (t === 'dark' || t === 'light') ? t : 'light';
+        // So the loading skeleton matches a sidebar the user keeps closed.
+        if (localStorage.getItem('sidebar_open') === 'false') document.documentElement.dataset.sidebar = 'closed';
       })();
     </script>
 
@@ -113,6 +115,27 @@
         .md-preview-btn:hover, .md-preview-btn:focus-visible { border-color: var(--accent); color: var(--accent); }
         .code-preview { display: block; width: 100%; height: 360px; margin: 4px 0 10px; border: 1px solid var(--border); border-radius: 10px; background: #fff; resize: vertical; }
         [data-theme="dark"] .code-preview--diagram { background: #1e1e1e; color-scheme: dark; }
+
+        .app-skeleton { position: fixed; inset: 0; z-index: 3000; display: flex; background: var(--bg); }
+        .app-ready .app-skeleton { display: none; }
+        .app-skeleton-sidebar { display: none; width: 15rem; flex-shrink: 0; flex-direction: column; gap: 12px; padding: 62px 12px; border-right: 1px solid var(--border); background: var(--surface-elevated); }
+        @media (min-width: 1024px) { html:not([data-sidebar="closed"]) .app-skeleton-sidebar { display: flex; } }
+        .app-skeleton-main { display: flex; flex: 1; min-width: 0; flex-direction: column; }
+        .app-skeleton-header { display: flex; align-items: center; gap: 12px; height: 61px; padding: 0 16px; border-bottom: 1px solid var(--border); }
+        .app-skeleton-chat { display: flex; flex: 1; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 16px; }
+        .app-skeleton-composer { height: 108px; margin: 0 16px 12px; border-radius: 14px; }
+        .app-skeleton-slow { text-align: center; padding: 8px 16px; font-size: 0.8rem; color: var(--muted); visibility: hidden; animation: show-late 0s 10s forwards; }
+        @keyframes show-late { to { visibility: visible; } }
+        .bone { flex-shrink: 0; border-radius: 8px; background: rgba(128, 112, 160, 0.16); animation: bone-pulse 1.2s ease-in-out infinite alternate; }
+        @keyframes bone-pulse { to { opacity: 0.45; } }
+
+        /* Animate only what moves; the contents keep their width instead of re-wrapping */
+        #app-sidebar { transition: width 0.2s ease, transform 0.2s ease; }
+        #app-sidebar > div { min-width: 15rem; }
+        @media (prefers-reduced-motion: reduce) {
+            #app-sidebar { transition: none; }
+            .bone { animation: none; }
+        }
 
         .welcome { max-width: 640px; margin: 0 auto; padding: 8vh 4px 24px; text-align: center; color: var(--text); }
         .welcome h2 { font-size: 1.5rem; font-weight: 600; margin: 0 0 8px; color: var(--text-strong); }
@@ -1249,6 +1272,27 @@
 
 <body class="h-screen overflow-hidden font-sans antialiased" x-data="chatApp()" @keydown.window="handleShortcut($event)" style="background:var(--bg); color:var(--text); height:var(--chat-vh); min-height:var(--chat-vh);">
 
+    <!-- Shown until the app has started, so closed menus never flash open -->
+    <div class="app-skeleton" role="status" aria-label="Loading ChatUCY">
+        <div class="app-skeleton-sidebar">
+            <div class="bone" style="height:40px;"></div>
+            <div class="bone" style="height:36px;"></div>
+            <div class="bone" style="width:55%; height:12px; margin-top:20px;"></div>
+            <div class="bone" style="width:85%; height:16px;"></div>
+            <div class="bone" style="width:70%; height:16px;"></div>
+            <div class="bone" style="width:80%; height:16px;"></div>
+        </div>
+        <div class="app-skeleton-main">
+            <div class="app-skeleton-header"><div class="bone" style="width:36px; height:36px;"></div><div class="bone" style="width:110px; height:14px;"></div></div>
+            <div class="app-skeleton-chat">
+                <div class="bone" style="width:240px; max-width:80%; height:26px;"></div>
+                <div class="bone" style="width:360px; max-width:90%; height:14px;"></div>
+            </div>
+            <div class="app-skeleton-slow">Still loading. If nothing appears, <a href="">reload the page</a>.</div>
+            <div class="bone app-skeleton-composer"></div>
+        </div>
+    </div>
+
     <!-- Mobile Overlay -->
     <div 
         x-show="sidebarOpen"
@@ -1413,8 +1457,9 @@
     <div class="flex h-full overflow-hidden">
         <!-- Sidebar -->
         <aside 
+            id="app-sidebar"
             :class="sidebarOpen ? 'translate-x-0 lg:w-60' : '-translate-x-full lg:translate-x-0 lg:w-0'"
-            class="fixed lg:relative inset-y-0 left-0 z-40 w-60 bg-primary-pale transition-all duration-300 ease-in-out flex flex-col overflow-hidden"
+            class="fixed lg:relative inset-y-0 left-0 z-40 w-60 bg-primary-pale flex flex-col overflow-hidden"
             style="border-right: 1px solid var(--border);">
             
             <!-- Sidebar Content Wrapper -->
@@ -2094,7 +2139,8 @@
                                         @click="open = !open"
                                         class="ds-btn"
                                         style="font-size:0.8rem; padding:6px 12px; border-color:var(--accent); color:var(--accent); gap:6px; text-transform:none; letter-spacing:normal;">
-                                        <span x-text="getSelectedModelName()"></span>
+                                        <span x-show="modelsLoading && !availableModels.length" class="bone" style="width:96px; height:12px;" aria-label="Loading models"></span>
+                                        <span x-show="!modelsLoading || availableModels.length" x-text="getSelectedModelName()"></span>
                                         <i class="fas fa-chevron-down" style="font-size:0.6rem;"></i>
                                     </button>
                                     <div
