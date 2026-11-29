@@ -219,9 +219,9 @@ export async function askAgent(
   const documents = uploads.filter(file => !file.type.startsWith('image/'));
   const images = uploads.filter(file => file.type.startsWith('image/'));
   // Heavy RAG: the server only finds the relevant text; the chosen provider answers.
-  const promptText = handlers?.serverRagAllowed === false
-    ? userMessage
-    : await addServerDocumentContext(userMessage, documents, sessionId, handlers?.abortSignal, handlers?.retrievalQuery || userMessage);
+  const promptText = handlers?.serverRagAllowed === true
+    ? await addServerDocumentContext(userMessage, documents, sessionId, handlers.abortSignal, handlers.retrievalQuery || userMessage)
+    : userMessage;
 
   const modelSupportsTooling = await supportsToolsFromProvider(model);
   const hasAvailableTools = Array.isArray(toolSchemas) && toolSchemas.length > 0;
@@ -1104,7 +1104,7 @@ async function addServerDocumentContext(prompt, documents, chatId, signal, query
     body: JSON.stringify({ sessionId: serverId, query: query.slice(0, 4000), files, resume: Boolean(known) })
   }).catch(error => {
     if (error.name === 'AbortError') throw error;
-    return { ok: false, status: 0, json: async () => ({ error: error.message }) };
+    throw new Error(`Document search failed: ${error.message}. Try again.`);
   });
 
   const payload = await response.json().catch(() => ({}));

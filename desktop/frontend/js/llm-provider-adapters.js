@@ -32,6 +32,12 @@ function isOwnServer(baseUrl) {
   }
 }
 
+function applyAllowlist(baseUrl, entriesById, entries) {
+  return isOwnServer(baseUrl)
+    ? ALLOWED_OLLAMA_MODELS.map(id => entriesById.get(id)).filter(Boolean)
+    : entries;
+}
+
 const modelListCache = new Map();
 const toolProbeCache = new Map();
 
@@ -784,9 +790,7 @@ async function listOpenAICompatibleModels(settings) {
     .map(entry => normalizeOpenAICompatibleDescriptor(settings, entry))
     .filter(entry => !!entry.id);
   const modelsById = new Map(models.map(model => [model.id, model]));
-  const allowedModels = isOwnServer(settings.baseUrl)
-    ? ALLOWED_OLLAMA_MODELS.map(modelId => modelsById.get(modelId)).filter(Boolean)
-    : models;
+  const allowedModels = applyAllowlist(settings.baseUrl, modelsById, models);
 
   return enrichModelsFromOllamaShow(settings, allowedModels);
 }
@@ -885,9 +889,7 @@ async function listOllamaModels(settings) {
     const entriesById = new Map(
       fetchedEntries.map(entry => [entry?.name || entry?.model || entry?.id, entry])
     );
-    const entries = isOwnServer(settings.baseUrl)
-      ? ALLOWED_OLLAMA_MODELS.map(modelId => entriesById.get(modelId)).filter(Boolean)
-      : fetchedEntries;
+    const entries = applyAllowlist(settings.baseUrl, entriesById, fetchedEntries);
     const remoteModelIds = entries
       .map(entry => entry?.name || entry?.model || entry?.id)
       .filter(Boolean);

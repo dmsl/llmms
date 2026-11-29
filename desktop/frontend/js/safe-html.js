@@ -29,9 +29,11 @@
         });
     }
 
+    window.escapeHtml = value => String(value ?? '').replace(/[&<>"']/g, ch => `&#${ch.charCodeAt(0)};`);
+
     window.safeHtml = function safeHtml(html) {
         const value = String(html ?? '');
         if (window.DOMPurify) return window.DOMPurify.sanitize(value, OPTIONS);
-        return value.replace(/[&<>"']/g, ch => `&#${ch.charCodeAt(0)};`);
+        return window.escapeHtml(value);
     };
 })();

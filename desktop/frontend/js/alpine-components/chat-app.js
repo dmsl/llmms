@@ -3295,7 +3295,7 @@ function chatApp() {
 
         async isServerRagAvailable() {
             try {
-                const response = await fetch(`${API_BASE_URL}/rag_session/info?session_id=health`, { signal: AbortSignal.timeout(4000) });
+                const response = await fetch(`${API_BASE_URL}/rag_health`, { signal: AbortSignal.timeout(4000) });
                 return response.ok;
             } catch {
                 return false;
@@ -4377,7 +4377,6 @@ function chatApp() {
                 this.newChat();
             }
             if (this.preparingSend) return;
-            if (this.preparingSend) return;
             const sessionId = this.currentSession;
             if (this.getInFlightRequestCount(sessionId) > 0) {
                 await this.stopCurrentSessionResponses(sessionId, 'Interrupted by a newer message.');
@@ -4521,7 +4520,6 @@ function chatApp() {
                 }
                 
                 let finalQuery = query;
-                let fileForAgent = this.uploadedFiles[0]?.file || this.uploadedFile;
                 this.localRagLastModeUsed = 'none';
                 const queuedEntries = [...this.uploadedFiles];
                 const queuedImageEntries = queuedEntries.filter(entry => entry?.file?.type?.startsWith('image/'));
@@ -4591,28 +4589,13 @@ function chatApp() {
                 const imageFilesForVision = queuedImageEntries
                     .filter(entry => entry?.status === 'ready' && entry?.file)
                     .map(entry => entry.file);
-                const isDocumentUpload = queuedDocumentEntries.length > 0;
-                const shouldIndexUploadedDocumentLocally = isDocumentUpload && privacyOn;
-
-                // Route each upload type to the appropriate processing path:
-                // - images go directly to a vision model;
-                // - documents use browser-local RAG when enabled;
-                // - otherwise documents go to the backend RAG chain.
-                if (visionCapable) {
-                    fileForAgent = imageFilesForVision.length > 0 ? imageFilesForVision : null;
-                } else {
-                    fileForAgent = null;
-                }
-                if (isDocumentUpload) {
-                    // Privacy keeps documents in the browser. Otherwise they go to server
-                    // search, together with any images the model can read itself.
-                    if (!privacyOn) {
-                        fileForAgent = [
-                            ...queuedDocumentEntries.map(entry => entry.file),
-                            ...(fileForAgent || [])
-                        ];
-                    }
-                }
+                // Images go to a vision model. Documents go to server search only with
+                // Privacy off; with it on they stay in the browser.
+                const filesForAgent = [
+                    ...(privacyOn ? [] : queuedDocumentEntries.map(entry => entry.file)),
+                    ...(visionCapable ? imageFilesForVision : [])
+                ];
+                const fileForAgent = filesForAgent.length ? filesForAgent : null;
                 // Recompute local document availability after deferred ingestion above.
                 const hasSessionPrivateDocsNow = this.getSessionDocumentRefs(sessionId).length > 0;
                 const hasWorkspaceSharedDocsNow = this.getWorkspaceDocumentRefs(this.getCurrentWorkspaceIdForSession(sessionId)).length > 0;
@@ -4622,7 +4605,7 @@ function chatApp() {
                     sessionRefCount: this.getSessionDocumentRefs(sessionId).length,
                     workspaceRefCount: this.getWorkspaceDocumentRefs(this.getCurrentWorkspaceIdForSession(sessionId)).length
                 });
-                const shouldUseLocalRetrieval = localRagRuntimeReady && (privacyOn || hasSessionPrivateDocsNow || hasWorkspaceSharedDocsNow || shouldIndexUploadedDocumentLocally);
+                const shouldUseLocalRetrieval = localRagRuntimeReady && (privacyOn || hasSessionPrivateDocsNow || hasWorkspaceSharedDocsNow);
                 if (shouldUseLocalRetrieval) {
                     try {
                         const localResult = await this.buildLocalContextForMessage(
