@@ -15,13 +15,19 @@ let queue = Promise.resolve();
 
 function openDatabase() {
     opening ??= new Promise((resolve, reject) => {
-        const request = indexedDB.open(DB_NAME, 1);
+        const request = indexedDB.open(DB_NAME, 2);
         request.onupgradeneeded = () => {
-            for (const name of COLLECTIONS) request.result.createObjectStore(name, { keyPath: 'id' });
-            request.result.createObjectStore('attachments', { keyPath: 'id' });
-            request.result.createObjectStore('meta');
+            const database = request.result;
+            for (const name of [...COLLECTIONS, 'attachments', 'summaries']) {
+                if (!database.objectStoreNames.contains(name)) database.createObjectStore(name, { keyPath: 'id' });
+            }
+            if (!database.objectStoreNames.contains('meta')) database.createObjectStore('meta');
         };
-        request.onsuccess = () => resolve(request.result);
+        request.onsuccess = () => {
+            // Let a newer version of the page upgrade the database.
+            request.result.onversionchange = () => { request.result.close(); opening = null; };
+            resolve(request.result);
+        };
         request.onerror = () => reject(request.error);
     });
     return opening;
@@ -109,6 +115,7 @@ function write(snapshot) {
         if (removedSomething) {
             localStorage.removeItem(LEGACY_KEYS[0]);
             await removeUnusedAttachments();
+            for (const id of changes.sessions?.remove || []) await deleteSummary(id);
         }
         channel.postMessage(Object.fromEntries(dirty.map(name => [name, {
             put: changes[name].put.map(([id]) => id),
@@ -137,6 +144,21 @@ export function watchState(onChange) {
         }
         onChange(update);
     };
+}
+
+// One summary per chat, kept apart so the chat history is never rewritten.
+export function getSummary(sessionId) {
+    return read('summaries', 'get', sessionId);
+}
+
+export function putSummary(sessionId, summary) {
+    return transaction('summaries', 'readwrite', tx => {
+        tx.objectStore('summaries').put({ ...summary, id: sessionId, updatedAt: new Date().toISOString() });
+    });
+}
+
+export function deleteSummary(sessionId) {
+    return transaction('summaries', 'readwrite', tx => { tx.objectStore('summaries').delete(sessionId); });
 }
 
 export function putAttachment(id, dataUrl) {

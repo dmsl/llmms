@@ -91,7 +91,8 @@ import { decorateCodeBlocks, formatMessageTime, messagePlainText } from '../mess
 import { chatExtras } from './chat-extras.js';
 import { filePreview, imageForHistory } from '../file-preview.js';
 import { historyFor } from '../chat/context.js';
-import { loadState, putAttachment, saveState, watchState } from '../chat/state-store.js';
+import { chatSummaries } from './chat-summaries.js';
+import { getSummary, loadState, putAttachment, saveState, watchState } from '../chat/state-store.js';
 import { linkCitations, passagePrompt, searchQueryFor } from '../rag/citations.js';
 
 window.askAgent = askAgent;
@@ -4245,6 +4246,7 @@ function chatApp() {
         },
         
         ...chatExtras(makeId),
+        ...chatSummaries(),
         formatMessageTime,
         decorateCodeBlocks,
         copiedMessageId: null,
@@ -4291,11 +4293,19 @@ function chatApp() {
                 .some(dialog => dialog?.show) || this.localRagManagerOpen;
         },
 
-        // Say so when older messages did not fit, instead of forgetting silently.
-        setContextNote(messageId, sessionId, { dropped, limit }) {
+        // Say how older messages were handled, instead of forgetting silently.
+        setContextNote(messageId, sessionId, info) {
+            this.contextBudgets[sessionId] = info;
             const message = this.getMessageById(messageId, sessionId);
-            if (!message || !dropped) return;
-            message.contextNote = `${dropped} earlier message${dropped === 1 ? ' was' : 's were'} left out to fit this model (about ${limit.toLocaleString()} tokens).`;
+            if (!message) return;
+            const { dropped, summarized, limit } = info;
+            const count = number => `${number} earlier message${number === 1 ? '' : 's'}`;
+            const parts = [];
+            if (summarized) parts.push(`${count(summarized)} sent as a summary`);
+            if (dropped) parts.push(`${count(dropped)} left out`);
+            if (!parts.length) return;
+            message.contextNote = `${parts.join(', ')} to fit this model (about ${limit.toLocaleString()} tokens).`;
+            if (summarized) message.usedSummary = true;
         },
 
         // Passages are kept with the reply, so its [n] links keep working later.
@@ -4317,15 +4327,25 @@ function chatApp() {
             const passage = message.sources?.find(item => item.n === Number(link.dataset.source));
             if (!passage) return;
 
-            const anchor = link.getBoundingClientRect();
+            this.showPopup(link, passage);
+        },
+
+        async openSummary(event) {
+            const button = event.currentTarget;
+            const summary = await getSummary(this.currentSession).catch(() => null);
+            this.showPopup(button, { title: 'Summary of earlier messages', text: summary?.text || 'No summary is saved for this chat any more.' });
+        },
+
+        showPopup(target, content) {
+            const anchor = target.getBoundingClientRect();
             const width = Math.min(360, window.innerWidth - 16);
             const left = Math.max(8, Math.min(anchor.left - 24, window.innerWidth - width - 8));
-            // Open towards whichever side of the number has more room.
+            // Open towards whichever side has more room.
             const below = window.innerHeight - anchor.bottom > anchor.top;
             const room = (below ? window.innerHeight - anchor.bottom : anchor.top) - 16;
             const edge = below ? `top:${anchor.bottom + 6}px` : `bottom:${window.innerHeight - anchor.top + 6}px`;
             this.citationPopup = {
-                ...passage,
+                ...content,
                 style: `left:${left}px; ${edge}; width:${width}px; max-height:${Math.min(280, room)}px;`
             };
         },
@@ -4436,6 +4456,8 @@ function chatApp() {
                 this.newChat();
             }
             if (this.preparingSend || !this.stateReady) return;
+            // The user comes first: a background summary stops at once.
+            this.stopSummarizing();
             this.stopVoiceInput();
             const sessionId = this.currentSession;
             if (this.getInFlightRequestCount(sessionId) > 0) {
@@ -4750,6 +4772,7 @@ function chatApp() {
                         generation: this.generation,
                         workspaceInstructions: this.getWorkspaceById(sessionRecord?.workspaceId)?.pinnedNote || '',
                         modelContext: this.availableModels.find(m => m.id === activeModelId)?.contextWindow || null,
+                        summary: await getSummary(sessionId).catch(() => null),
                         onContext: info => this.setContextNote(assistantMessageId, sessionId, info),
                         thinkingEnabled: this.thinkingEnabled === true,
                         thinkingSupported: this.selectedModelSupportsThinking(activeModelId),
@@ -4825,6 +4848,7 @@ function chatApp() {
                 if (requestId) {
                     this.unregisterInFlightRequest(sessionId, requestId);
                     this.canceledRequestIds.delete(requestId);
+                    this.scheduleSummary(sessionId, activeModelId);
                 }
                 const noMoreRequests = this.getInFlightRequestCount(sessionId) === 0;
                 this.saveSessions(sessionId, { immediate: noMoreRequests ? true : false });
