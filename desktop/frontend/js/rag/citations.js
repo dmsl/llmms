@@ -3,9 +3,11 @@
 
 import { tokenize } from './search.js';
 
-export const CITATION_RULE = `The user's message contains numbered passages from their documents.
-Base your answer on those passages. After each fact taken from a passage, write that passage's number in square brackets, such as [1] or [2].
-Use only numbers that appear in the message. If the passages do not contain the answer, say so.`;
+export const CITATION_RULE = `You answer questions about the user's documents, using the numbered passages in their message.
+- The user may use everyday words for something the passages call by a technical term. Work out which term they mean, and begin with that match and the answer.
+- Give only what answers the question.
+- Put the passage number after each fact, such as [1]. Use only numbers that appear.
+- If nothing in the passages relates to the question, say so. Never invent values.`;
 
 const SHORT_QUESTION_WORDS = 8;
 
@@ -18,11 +20,11 @@ export function searchQueryFor(question, previousQuestion = '') {
 
 // passages: [{ n, source, location, text }]. The reminder comes last because
 // models, small ones especially, follow what they read most recently.
-export function passagePrompt(question, passages) {
+export function passagePrompt(question, passages, typedQuestion = question) {
     const listed = passages
         .map(({ n, source, location, text }) => `[${n}] (${[source, location].filter(Boolean).join(', ')})\n${text}`)
         .join('\n\n');
-    return `Passages from the user's documents:\n\n${listed}\n\nQuestion: ${question}\n\nCite each fact with the number of the passage it came from, for example [1].`;
+    return `Passages from the user's documents:\n\n${listed}\n\nQuestion: ${question}\n\nCite passage numbers, for example [1]. Reply in the language this question is written in: "${typedQuestion.slice(0, 300)}"`;
 }
 
 // Matches [2] and [1, 3].

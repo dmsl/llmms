@@ -89,6 +89,7 @@ import { extractImageTextWithOcr } from './image-ocr.js';
 import { formatEvidenceContext } from '../searchProviders.js';
 import { decorateCodeBlocks, formatMessageTime, messagePlainText } from '../message-tools.js';
 import { chatExtras } from './chat-extras.js';
+import { filePreview } from '../file-preview.js';
 import { linkCitations, passagePrompt, searchQueryFor } from '../rag/citations.js';
 
 window.askAgent = askAgent;
@@ -435,6 +436,7 @@ function chatApp() {
         localRagWarmupInProgress: false,
         localRagTraceSeq: 0,
         ragProgress: '',
+        ingestingEntry: null,
         ragNotice: '',
         preparingSend: false,
         get localRagEnabled() {
@@ -1552,7 +1554,31 @@ function chatApp() {
             return task.promise;
         },
 
-        showRagProgress({ stage, percent, processedChunks, totalChunks, backend }) {
+        // The ring on the file's card: first half the model download (first time
+        // only), then the share of passages indexed.
+        updateCardProgress({ stage, percent, processedChunks, totalChunks }) {
+            const entry = this.ingestingEntry;
+            if (!entry) return;
+            if (stage === 'model' && percent < 100) {
+                entry.downloadedModel = true;
+                entry.progress = percent / 200;
+            } else if (stage === 'index') {
+                const base = entry.downloadedModel ? 0.5 : 0;
+                entry.progress = base + (1 - base) * processedChunks / totalChunks;
+            }
+        },
+
+        fileCardLabel(entry) {
+            if (entry.status === 'failed') return entry.error || 'Failed';
+            if (entry.status === 'uploading') return 'Uploading…';
+            if (entry.status === 'ready') return 'Ready';
+            if (entry.status !== 'ingesting') return 'Added';
+            return entry.progress ? `${Math.round(entry.progress * 100)}%` : 'Reading…';
+        },
+
+        showRagProgress(progress) {
+            this.updateCardProgress(progress);
+            const { stage, percent, processedChunks, totalChunks, backend } = progress;
             if (stage === 'model') {
                 this.ragProgress = `Preparing document search (the first time downloads up to 280 MB)… ${percent}%`;
             } else if (stage === 'index') {
@@ -4302,9 +4328,15 @@ function chatApp() {
                     size: file.size,
                     type: file.type,
                     status: 'queued',
-                    error: ''
+                    error: '',
+                    preview: '',
+                    progress: null
                 };
                 this.uploadedFiles.push(entry);
+                filePreview(file).then(preview => {
+                    const added = this.uploadedFiles.find(item => item.id === entry.id);
+                    if (added) added.preview = preview;
+                });
                 this.uploadedFile = file;
                 this.uploadedFileName = file.name;
                 entry.status = 'queued';
@@ -4523,11 +4555,13 @@ function chatApp() {
                         if (entry.status !== 'queued') continue;
                         try {
                             entry.status = 'ingesting';
+                            this.ingestingEntry = entry;
                             const workspaceId = this.getCurrentWorkspaceIdForSession(sessionId);
                             const selectionError = this.validateLocalRagFileSelection(entry.file, workspaceId);
                             if (selectionError) throw new Error(selectionError);
                             await this.indexUploadedDocumentForLocalRag(entry.file, sessionId);
                             entry.status = 'ready';
+                            entry.progress = 1;
                         } catch (error) {
                             entry.status = 'failed';
                             entry.error = error.message || 'Ingestion failed';
@@ -4566,6 +4600,9 @@ function chatApp() {
                 const imageFilesForVision = queuedImageEntries
                     .filter(entry => entry?.status === 'ready' && entry?.file)
                     .map(entry => entry.file);
+                this.ingestingEntry = null;
+                if (!privacyOn) queuedDocumentEntries.forEach(entry => { entry.status = 'uploading'; });
+
                 // Images go to a vision model. Documents go to server search only with
                 // Privacy off; with it on they stay in the browser.
                 const filesForAgent = [
@@ -4611,7 +4648,7 @@ function chatApp() {
                     finalQuery = this.buildKnowledgeContextBlock(finalQuery, { localContext: ocrContext });
                 }
                 if (localPassages.length) {
-                    finalQuery = passagePrompt(finalQuery, localPassages);
+                    finalQuery = passagePrompt(finalQuery, localPassages, query);
                     this.setMessageSources(assistantMessageId, sessionId, localPassages);
                     this.ragLog('RAG:contextInjected', { ragTraceId, sessionId, usedChunks: localPassages.length });
                 }
