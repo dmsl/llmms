@@ -943,6 +943,7 @@ function chatApp() {
             });
             
             this.$watch('currentSession', () => {
+                this.closeCitation();
                 this.stopVoiceInput();
                 this.stopReadAloud();
                 this.cancelEdit();
@@ -4266,17 +4267,32 @@ function chatApp() {
 
         linkCitations,
 
-        // A click on [n] opens the list under that reply and marks the passage.
+        // A click on [n] shows that passage in a small popup next to the number.
+        citationPopup: null,
+
         openCitation(event, message) {
             const link = event.target.closest('a.citation');
             if (!link) return;
             event.preventDefault();
-            const list = event.currentTarget.parentElement.querySelector('details.sources');
-            const item = list?.querySelector(`[data-source="${link.dataset.source}"]`);
-            if (!item) return;
-            list.open = true;
-            item.open = true;
-            item.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+            event.stopPropagation();
+            const passage = message.sources?.find(item => item.n === Number(link.dataset.source));
+            if (!passage) return;
+
+            const anchor = link.getBoundingClientRect();
+            const width = Math.min(360, window.innerWidth - 16);
+            const left = Math.max(8, Math.min(anchor.left - 24, window.innerWidth - width - 8));
+            // Open towards whichever side of the number has more room.
+            const below = window.innerHeight - anchor.bottom > anchor.top;
+            const room = (below ? window.innerHeight - anchor.bottom : anchor.top) - 16;
+            const edge = below ? `top:${anchor.bottom + 6}px` : `bottom:${window.innerHeight - anchor.top + 6}px`;
+            this.citationPopup = {
+                ...passage,
+                style: `left:${left}px; ${edge}; width:${width}px; max-height:${Math.min(280, room)}px;`
+            };
+        },
+
+        closeCitation() {
+            this.citationPopup = null;
         },
 
         handleShortcut(event) {
@@ -4291,6 +4307,8 @@ function chatApp() {
             } else if (command && key === 's') {
                 event.preventDefault();
                 this.sidebarOpen = !this.sidebarOpen;
+            } else if (key === 'escape' && this.citationPopup) {
+                this.closeCitation();
             } else if (key === 'escape' && this.hasActiveResponse() && !this.hasOpenDialog()) {
                 this.stopCurrentSessionResponses(this.currentSession, 'Stopped.');
             } else if (key === '/' && !typing && !event.ctrlKey && !event.metaKey) {
