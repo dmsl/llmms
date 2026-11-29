@@ -854,6 +854,10 @@ async function enrichModelsFromOllamaShow(settings, models) {
     let metadata = cache[cacheKey] || null;
     if (!metadata) {
       metadata = await fetchOllamaShowMetadata(settings, candidateUrls, model.id, model);
+      // Another server with no Ollama "show" API: do not try it for every model.
+      if (!metadata && enriched.length === 0 && !isOwnServer(settings.baseUrl)) {
+        return models;
+      }
       if (metadata) {
         cache[cacheKey] = metadata;
       }

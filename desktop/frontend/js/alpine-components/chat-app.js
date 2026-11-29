@@ -479,6 +479,7 @@ function chatApp() {
         localRagWarmupDone: false,
         localRagWarmupInProgress: false,
         localRagTraceSeq: 0,
+        preparingSend: false,
         get localRagEnabled() {
             return !!this.getCurrentSessionRecord?.()?.privateStoreEnabled;
         },
@@ -3294,7 +3295,7 @@ function chatApp() {
 
         async isServerRagAvailable() {
             try {
-                const response = await fetch(`${API_BASE_URL}/get_models`, { signal: AbortSignal.timeout(2500) });
+                const response = await fetch(`${API_BASE_URL}/rag_session/info?session_id=health`, { signal: AbortSignal.timeout(4000) });
                 return response.ok;
             } catch {
                 return false;
@@ -4375,26 +4376,38 @@ function chatApp() {
             if (!this.currentSession || !this.sessions.find(s => s.id === this.currentSession)) {
                 this.newChat();
             }
+            if (this.preparingSend) return;
+            if (this.preparingSend) return;
             const sessionId = this.currentSession;
             if (this.getInFlightRequestCount(sessionId) > 0) {
                 await this.stopCurrentSessionResponses(sessionId, 'Interrupted by a newer message.');
             }
             const ragTraceId = this.makeRagTraceId(sessionId);
             const activeModelId = this.selectedModel;
-            this.setModelStatus(activeModelId, 'loading');
-            // With Privacy off, documents go to the server. If it is down, keep them in the browser.
+            let privacyOn = this.getCurrentSessionPrivateStoreEnabled(sessionId);
+            // With Privacy off, documents go to the server. If it is down, keep this send in the browser.
             const hasQueuedDocument = this.uploadedFiles.some(entry => entry?.file && !entry.file.type.startsWith('image/'));
-            if (hasQueuedDocument && !this.localRagEnabled && !(await this.isServerRagAvailable())) {
-                this.localRagEnabled = true;
-                this.localRagStatusText = 'Server unavailable: Privacy turned on, documents stay in your browser.';
+            if (hasQueuedDocument && !privacyOn) {
+                this.preparingSend = true;
+                try {
+                    if (!(await this.isServerRagAvailable())) {
+                        privacyOn = true;
+                        this.localRagStatusText = 'Server unavailable: these documents stay in your browser.';
+                    }
+                } finally {
+                    this.preparingSend = false;
+                }
+                // The user moved to another chat meanwhile: leave the draft unsent.
+                if (this.currentSession !== sessionId) return;
             }
+            this.setModelStatus(activeModelId, 'loading');
             const hasSessionPrivateDocs = this.getSessionDocumentRefs(sessionId).length > 0;
             const hasWorkspaceSharedDocs = this.getWorkspaceDocumentRefs(this.getCurrentWorkspaceIdForSession(sessionId)).length > 0;
-            const needsLocalRagEngine = this.localRagEnabled || hasSessionPrivateDocs || hasWorkspaceSharedDocs;
+            const needsLocalRagEngine = privacyOn || hasSessionPrivateDocs || hasWorkspaceSharedDocs;
             this.ragLog('RAG:sendStart', {
                 ragTraceId,
                 sessionId,
-                localRagEnabled: this.localRagEnabled,
+                localRagEnabled: privacyOn,
                 queuedFiles: this.uploadedFiles.length,
                 hasSessionPrivateDocs,
                 hasWorkspaceSharedDocs
@@ -4530,7 +4543,7 @@ function chatApp() {
                         this.localRagStatusText = 'Privacy failed to initialize; continuing without local retrieval.';
                     }
                 }
-                if (this.localRagEnabled && localRagRuntimeReady) {
+                if (privacyOn && localRagRuntimeReady) {
                     for (const entry of queuedDocumentEntries) {
                         if (entry.status !== 'queued') continue;
                         try {
@@ -4538,7 +4551,7 @@ function chatApp() {
                             const workspaceId = this.getCurrentWorkspaceIdForSession(sessionId);
                             const selectionError = this.validateLocalRagFileSelection(entry.file, workspaceId);
                             if (selectionError) throw new Error(selectionError);
-                            await this.indexUploadedDocumentForLocalRag(entry.file);
+                            await this.indexUploadedDocumentForLocalRag(entry.file, sessionId);
                             entry.status = 'ready';
                         } catch (error) {
                             entry.status = 'failed';
@@ -4557,7 +4570,7 @@ function chatApp() {
                                 throw new Error('OCR returned empty text');
                             }
                             ocrContextSections.push(`[Image OCR: ${imageEntry.file.name}]\n${ocrText}`);
-                            if (this.localRagEnabled && localRagRuntimeReady) {
+                            if (privacyOn && localRagRuntimeReady) {
                                 await this.indexOcrTextForLocalRag(imageEntry.file, ocrText, sessionId);
                             }
                             imageEntry.status = 'ready';
@@ -4579,7 +4592,7 @@ function chatApp() {
                     .filter(entry => entry?.status === 'ready' && entry?.file)
                     .map(entry => entry.file);
                 const isDocumentUpload = queuedDocumentEntries.length > 0;
-                const shouldIndexUploadedDocumentLocally = isDocumentUpload && this.getCurrentSessionPrivateStoreEnabled(sessionId);
+                const shouldIndexUploadedDocumentLocally = isDocumentUpload && privacyOn;
 
                 // Route each upload type to the appropriate processing path:
                 // - images go directly to a vision model;
@@ -4591,15 +4604,13 @@ function chatApp() {
                     fileForAgent = null;
                 }
                 if (isDocumentUpload) {
-                    if (this.localRagEnabled) {
-                        // Privacy mode keeps document processing browser-side.
-                        fileForAgent = null;
-                    } else if (!imageFilesForVision.length) {
-                        // Backend RAG accepts document files regardless of
-                        // whether the selected chat model supports vision.
-                        fileForAgent = queuedDocumentEntries
-                            .map(entry => entry?.file)
-                            .filter(Boolean);
+                    // Privacy keeps documents in the browser. Otherwise they go to server
+                    // search, together with any images the model can read itself.
+                    if (!privacyOn) {
+                        fileForAgent = [
+                            ...queuedDocumentEntries.map(entry => entry.file),
+                            ...(fileForAgent || [])
+                        ];
                     }
                 }
                 // Recompute local document availability after deferred ingestion above.
@@ -4611,7 +4622,7 @@ function chatApp() {
                     sessionRefCount: this.getSessionDocumentRefs(sessionId).length,
                     workspaceRefCount: this.getWorkspaceDocumentRefs(this.getCurrentWorkspaceIdForSession(sessionId)).length
                 });
-                const shouldUseLocalRetrieval = localRagRuntimeReady && (this.localRagEnabled || hasSessionPrivateDocsNow || hasWorkspaceSharedDocsNow || shouldIndexUploadedDocumentLocally);
+                const shouldUseLocalRetrieval = localRagRuntimeReady && (privacyOn || hasSessionPrivateDocsNow || hasWorkspaceSharedDocsNow || shouldIndexUploadedDocumentLocally);
                 if (shouldUseLocalRetrieval) {
                     try {
                         const localResult = await this.buildLocalContextForMessage(
@@ -4666,7 +4677,9 @@ function chatApp() {
                     canUseAgent ? 'agent' : 'ask',
                     {
                         // Privacy on means no question or document goes to the server.
-                        serverRagAllowed: !this.localRagEnabled,
+                        serverRagAllowed: !privacyOn,
+                        // Only the typed question goes to server search, never local excerpts.
+                        retrievalQuery: query,
                         thinkingEnabled: this.thinkingEnabled === true,
                         thinkingSupported: this.selectedModelSupportsThinking(activeModelId),
                         abortSignal: requestAbortController.signal,

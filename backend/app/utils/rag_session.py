@@ -227,6 +227,9 @@ class SessionRAG:
                 "doc_id": doc_id
             }
     
+    def remove_document(self, doc_id: str):
+        self.collection.delete(where={"doc_id": doc_id})
+
     def retrieve(self, query: str, top_k: int = 5, n_candidates: int = 15) -> List[str]:
         """Return the most relevant chunks without generating an answer."""
         total = self.collection.count()
