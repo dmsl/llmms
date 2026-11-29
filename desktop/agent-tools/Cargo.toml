@@ -1,0 +1,17 @@
+[package]
+name = "agent-tools"
+version = "0.1.0"
+description = "File and command tools for the desktop agent, confined to one folder"
+edition = "2021"
+
+[dependencies]
+serde_json = "1"
+regex = "1"
+ignore = "0.4"
+dunce = "1"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+tempfile = "3"

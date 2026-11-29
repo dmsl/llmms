@@ -25,3 +25,9 @@ __pycache__/
 # Downloaded by scripts/fetch-rag-assets.sh
 desktop/frontend/vendor/models/
 desktop/frontend/vendor/transformers/
+
+# Tauri desktop app
+desktop/app-dist/
+desktop/src-tauri/target/
+desktop/src-tauri/gen/
+desktop/agent-tools/target/

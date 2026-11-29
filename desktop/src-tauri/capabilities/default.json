@@ -1,0 +1,6 @@
+{
+  "identifier": "default",
+  "description": "The page may call this app's own commands and nothing else of the system",
+  "windows": ["main"],
+  "permissions": ["core:default"]
+}

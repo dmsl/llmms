@@ -92,6 +92,7 @@ import { chatExtras } from './chat-extras.js';
 import { filePreview, imageForHistory } from '../file-preview.js';
 import { historyFor } from '../chat/context.js';
 import { chatSummaries } from './chat-summaries.js';
+import { chatDesktop } from './chat-desktop.js';
 import { getSummary, loadState, putAttachment, saveState, watchState } from '../chat/state-store.js';
 import { linkCitations, passagePrompt, searchQueryFor } from '../rag/citations.js';
 
@@ -991,6 +992,7 @@ function chatApp() {
             } else {
                 // Web mode: Initialize browser MCP client and auto-connect
                 await this.initBrowserMCP();
+            await this.initDesktopAgent();
             }
         },
 
@@ -4239,6 +4241,7 @@ function chatApp() {
         
         ...chatExtras(makeId),
         ...chatSummaries(),
+        ...chatDesktop(),
         formatMessageTime,
         decorateCodeBlocks,
         copiedMessageId: null,
@@ -4633,6 +4636,11 @@ function chatApp() {
                     }
                 }
                 
+                const localTools = canUseAgent ? this.desktopTools() : null;
+                if (localTools) {
+                    toolSchemas = [...localTools.schemas, ...toolSchemas.filter(tool => !localTools.has(tool.name))];
+                }
+
                 let finalQuery = query;
                 this.localRagLastModeUsed = 'none';
                 const queuedEntries = [...this.uploadedFiles];
@@ -4807,6 +4815,7 @@ function chatApp() {
                         workspaceInstructions: this.getWorkspaceById(sessionRecord?.workspaceId)?.pinnedNote || '',
                         modelContext: this.availableModels.find(m => m.id === activeModelId)?.contextWindow || null,
                         summary: await getSummary(sessionId).catch(() => null),
+                        localTools,
                         confirmTool: call => this.confirmToolCall(sessionId, call, requestAbortController.signal),
                         onToolRun: run => this.noteToolRun(assistantMessageId, sessionId, run),
                         onContext: info => this.setContextNote(assistantMessageId, sessionId, info),

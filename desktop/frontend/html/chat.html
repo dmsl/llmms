@@ -173,6 +173,10 @@
 
         .tool-desc { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
 
+        .agent-folder { display: inline-flex; align-items: center; gap: 8px; min-height: 36px; min-width: 0; max-width: 200px; }
+        .agent-folder span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .agent-folder[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+
         .welcome { max-width: 640px; margin: 0 auto; padding: 8vh 4px 24px; text-align: center; color: var(--text); }
         .welcome h2 { font-size: 1.5rem; font-weight: 600; margin: 0 0 8px; color: var(--text-strong); }
         .welcome p { margin: 0 0 20px; color: var(--muted); font-size: 0.95rem; }
@@ -2279,6 +2283,16 @@
                                     <i class="fas fa-database" style="font-size:0.8rem;"></i>
                                     <span style="min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" x-text="localRagEnabled ? 'Privacy On' : 'Privacy Off'"></span>
                                 </button>
+
+                                <!-- Desktop app only: the folder the agent may work in -->
+                                <template x-if="isDesktopApp">
+                                    <button type="button" class="ds-btn plain-btn agent-folder" @click="toggleAgentFolder()"
+                                        :aria-pressed="Boolean(agentInfo?.folder)"
+                                        :title="agentError || (agentInfo?.folder ? `Agent works in ${agentInfo.folder}. Click to close.` : 'Open a folder for the agent to work in')">
+                                        <i class="fas" :class="agentInfo?.folder ? 'fa-folder-open' : 'fa-folder'" aria-hidden="true"></i>
+                                        <span x-text="agentFolderName() || 'Open folder'"></span>
+                                    </button>
+                                </template>
 
                             </div>
 

@@ -238,6 +238,7 @@ export async function askAgent(
   if (handlers?.generation?.systemPrompt) {
     messages.push({ role: 'system', content: handlers.generation.systemPrompt });
   }
+  if (handlers?.localTools) messages.push({ role: 'system', content: handlers.localTools.context });
   if (handlers?.workspaceInstructions?.trim()) {
     messages.push({ role: 'system', content: `Instructions for this workspace:\n${handlers.workspaceInstructions.trim()}` });
   }
@@ -1063,6 +1064,22 @@ async function executeTools(toolCalls, options = {}) {
   if (window.mcpBrowserClient) {
     for (const toolCall of plannedCalls) {
       try {
+        // The desktop app's own tools run on this computer, not on an MCP server.
+        const local = handlers.localTools;
+        if (local?.has(toolCall.name)) {
+          if (handlers.abortSignal?.aborted) throw new Error('Cancelled');
+          let result;
+          let failed = true;
+          try {
+            result = await local.run(toolCall.name, toolCall.args || {});
+            failed = false;
+          } finally {
+            handlers.onToolRun?.({ server: 'this computer', tool: toolCall.name, failed });
+          }
+          results.push({ id: toolCall.id, name: toolCall.name, result, success: true });
+          continue;
+        }
+
         const allTools = window.mcpBrowserClient.getAllTools();
         const toolInfo = allTools.find(t => t.modelName === toolCall.name && t.enabled !== false);
         if (!toolInfo) {
