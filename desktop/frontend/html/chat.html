@@ -2566,19 +2566,17 @@
          renderTools();
       });
 
-      const esc = value => String(value ?? '').replace(/[&<>"']/g, ch => `&#${ch.charCodeAt(0)};`);
-
       function renderTools() {
          const reg = getRegistry();
          list.innerHTML = "";
          for (const serverUrl in reg) {
             const server = reg[serverUrl];
-            list.innerHTML += `<div style="margin-top:8px;"><strong>${esc(serverUrl)}</strong></div>`;
+            list.innerHTML += `<div style="margin-top:8px;"><strong>${window.escapeHtml(serverUrl)}</strong></div>`;
             for (const tool of server.tools) {
                list.innerHTML += `
                   <div style="margin-left:10px;">
-                     <input type="checkbox" ${tool.enabled ? "checked" : ""} data-server="${esc(serverUrl)}" data-tool="${esc(tool.name)}" style="margin-right:4px;">
-                     <span style="word-break:break-word;">${esc(tool.name)}</span>
+                     <input type="checkbox" ${tool.enabled ? "checked" : ""} data-server="${window.escapeHtml(serverUrl)}" data-tool="${window.escapeHtml(tool.name)}" style="margin-right:4px;">
+                     <span style="word-break:break-word;">${window.escapeHtml(tool.name)}</span>
                   </div>
                `;
             }

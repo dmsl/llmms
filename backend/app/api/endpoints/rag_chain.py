@@ -302,12 +302,27 @@ def _drop_retrieval_session(session_id: str):
         entry["rag"].close()
 
 
+def _drop_expired_retrieval_sessions(now: float):
+    for key, entry in list(retrieval_sessions.items()):
+        if now - entry["used"] > RETRIEVAL_TTL_SECONDS:
+            _drop_retrieval_session(key)
+
+
+def _sweep_retrieval_sessions():
+    # Without this, documents would stay in memory until the next request.
+    while True:
+        time.sleep(60)
+        with retrieval_lock:
+            _drop_expired_retrieval_sessions(time.monotonic())
+
+
+threading.Thread(target=_sweep_retrieval_sessions, daemon=True).start()
+
+
 def _get_retrieval_session(session_id: str, create: bool):
     with retrieval_lock:
         now = time.monotonic()
-        for key, entry in list(retrieval_sessions.items()):
-            if now - entry["used"] > RETRIEVAL_TTL_SECONDS:
-                _drop_retrieval_session(key)
+        _drop_expired_retrieval_sessions(now)
         if session_id not in retrieval_sessions:
             if not create:
                 return None
@@ -320,6 +335,11 @@ def _get_retrieval_session(session_id: str, create: bool):
 
 
 # A plain function so FastAPI runs the blocking embedding calls in a worker thread.
+@router.get("/rag_health")
+def rag_health():
+    return {"ok": True}
+
+
 @router.post("/rag_retrieve")
 def rag_retrieve(body: RetrieveRequest):
     # A resumed session that is gone must not be silently replaced by an empty one.
