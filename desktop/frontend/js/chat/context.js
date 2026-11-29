@@ -15,7 +15,8 @@ export function estimateTokens(text) {
     return Math.ceil((value.length - other) / 4 + other / 1.2);
 }
 
-export function messageTokens({ content }) {
+export function messageTokens({ content, tool_calls: calls }) {
+    if (calls) return messageTokens({ content }) + estimateTokens(JSON.stringify(calls));
     if (!Array.isArray(content)) return MESSAGE_OVERHEAD + estimateTokens(content);
     return content.reduce((sum, part) => sum + (part.type === 'text' ? estimateTokens(part.text) : IMAGE_TOKENS), MESSAGE_OVERHEAD);
 }
@@ -28,7 +29,6 @@ export async function historyFor(messages, { includeImages = false } = {}) {
         if (!['user', 'assistant'].includes(message.role) || message.isError || message.isTyping) continue;
         let text = String(message.rawText ?? message.content ?? '');
         if (message.ocrText) text += `\n\n${message.ocrText}`;
-        if (message.toolLog?.length) text += `\n\n[Tools run for this reply]\n${message.toolLog.join('\n')}`;
 
         const images = [];
         if (includeImages && message.role === 'user') {
@@ -37,6 +37,9 @@ export async function historyFor(messages, { includeImages = false } = {}) {
                 if (url) images.push({ type: 'image_url', image_url: { url } });
             }
         }
+        // The calls made for this reply, as real tool messages. Describing them
+        // in text instead makes small models write fake calls.
+        (message.toolMessages || []).forEach((step, index) => history.push({ ...step, id: `${message.id}:${index}` }));
         if (!text.trim() && !images.length) continue;
         history.push({ id: message.id, role: message.role, content: images.length ? [{ type: 'text', text }, ...images] : text });
     }

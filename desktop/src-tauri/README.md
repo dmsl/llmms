@@ -13,7 +13,8 @@ Our own code; the design was compared with the open-source agents
 [pi](https://github.com/earendil-works/pi) (MIT) and
 [Codex](https://github.com/openai/codex) (Apache-2.0). It reports bad calls back
 to the model, refuses calls from a cut-off reply, keeps the start and end of long
-output, drops old output to stay in the context, remembers calls between turns,
+output, drops old output to stay in the context, sends earlier calls and results back as
+real tool messages (a text summary of them made small models fake calls),
 and reads `AGENTS.md` or `CLAUDE.md` from the project.
 
 Unlike Codex it has **no sandbox**: approval is the only guard for commands.

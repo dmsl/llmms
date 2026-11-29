@@ -72,7 +72,7 @@ export function splitForModel(messages, room) {
     const pieces = [];
     let current = '';
     for (const message of messages) {
-        let line = `${message.role === 'user' ? 'User' : 'Assistant'}: ${plainText(message)}\n`;
+        let line = `${({ user: 'User', tool: 'Tool result' })[message.role] || 'Assistant'}: ${plainText(message)}\n`;
         // A single enormous message is shortened from the middle.
         while (estimateTokens(line) > room) line = `${line.slice(0, Math.floor(line.length * 0.35))} … ${line.slice(-Math.floor(line.length * 0.35))}\n`;
         if (current && estimateTokens(current + line) > room) {

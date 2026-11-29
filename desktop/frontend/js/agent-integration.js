@@ -35,6 +35,7 @@ const RAG_ENDPOINT = 'https://chatucy.cs.ucy.ac.cy/api/rag_retrieve';
 const SERVER_RAG_SESSIONS_KEY = 'chatucy:server-rag-sessions';
 const LLM_MAX_RETRIES = 2;
 const TOOL_RESULT_CHAR_LIMIT = 16000;
+const KEPT_RESULT_CHARS = 1500;
 const AGENT_MAX_STEPS = 50; // real tasks on files take many steps
 const MODEL_CAPABILITY_CACHE_TTL_MS = 5 * 60 * 1000;
 const MINI_SEARCH_MAX_STEPS = 2;
@@ -248,7 +249,10 @@ export async function askAgent(
   if (aboutDocuments) {
     messages.push({ role: 'system', content: CITATION_RULE });
   }
-  const built = await buildMessages(conversationHistory, promptText, images.length ? images : null);
+  // Earlier tool calls can only be sent along with tools.
+  const sendsTools = normalizedMode === 'agent' && modelSupportsTooling && hasAvailableTools;
+  const earlier = sendsTools ? conversationHistory : conversationHistory.filter(msg => msg.role !== 'tool' && !msg.tool_calls);
+  const built = await buildMessages(earlier, promptText, images.length ? images : null);
   messages = messages.concat(await trimToContext(messages, built, model, handlers, toolSchemas));
 
   // Questions about documents go straight to the model, with no web search tools.
@@ -330,8 +334,6 @@ export async function askAgent(
       ? executionPlan.map(({ id, name }) => ({ id, name, success: false, error: 'Not run: your reply was cut off by the length limit. Send the call again, in smaller steps.' }))
       : await executeTools(executionPlan, { alreadyPlanned: true, handlers });
     lastBatch = toolResults.length;
-    handlers?.onToolLog?.(toolResults.map((result, index) =>
-      `${result.name} ${clipMiddle(JSON.stringify(executionPlan[index]?.args || {}), 160)} ${result.success ? 'ok' : 'failed'}`));
     const assistantContent = stripToolTags(getMessageContentText(assistantMessage?.content));
     messages.push({
       role: 'assistant',
@@ -339,14 +341,18 @@ export async function askAgent(
       tool_calls: normalizedToolCalls
     });
 
-    for (const result of toolResults) {
-      messages.push({
-        role: 'tool',
-        tool_call_id: result.id,
-        name: result.name,
-        content: toolResultText(result, resultLimit)
-      });
-    }
+    const answers = toolResults.map(result => ({
+      role: 'tool',
+      tool_call_id: result.id,
+      name: result.name,
+      content: toolResultText(result, resultLimit)
+    }));
+    // Later turns get the same exchange, with long output cut shorter.
+    handlers?.onToolMessages?.([
+      { role: 'assistant', content: assistantContent, tool_calls: normalizedToolCalls },
+      ...answers.map(answer => ({ ...answer, content: clipMiddle(answer.content, KEPT_RESULT_CHARS) }))
+    ]);
+    messages.push(...answers);
   }
 
   return {
@@ -636,7 +642,7 @@ async function trimToContext(systemMessages, built, model, handlers, toolSchemas
   const toolsOverflow = toolTokens > 0 && fixedTokens + reserve > limit;
   handlers?.onContext?.({ limit, reserve, systemTokens, dropped: fitted.dropped - summarized, summarized, toolTokens, toolsOverflow });
   // Ids are for our bookkeeping; providers do not accept unknown fields.
-  return [...notes, ...fitted.messages.map(({ role, content }) => ({ role, content })), current];
+  return [...notes, ...fitted.messages.map(({ id, ...message }) => message), current];
 }
 
 // One request for a background summary: no tools, no thinking, easy to cancel.
@@ -658,11 +664,7 @@ export async function completeQuietly(model, messages, { maxTokens, signal, thin
 }
 
 async function buildMessages(conversationHistory, userMessage, uploadedFile = null) {
-  const messages = conversationHistory.map(msg => ({
-    id: msg.id,
-    role: msg.role,
-    content: msg.content
-  }));
+  const messages = conversationHistory.map(msg => ({ ...msg }));
 
   let userContent = userMessage;
   const imageFiles = Array.isArray(uploadedFile)

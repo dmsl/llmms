@@ -4318,9 +4318,16 @@ function chatApp() {
         },
 
         // Kept with the reply, so later turns know what was already done.
-        noteToolLog(messageId, sessionId, lines) {
+        keepToolMessages(messageId, sessionId, steps) {
             const message = this.getMessageById(messageId, sessionId);
-            if (message) message.toolLog = [...(message.toolLog || []), ...lines].slice(-30);
+            if (!message) return;
+            const all = [...(message.toolMessages || []), ...steps];
+            // Drop whole old rounds: a result must never be kept without its call.
+            while (all.length > 24) {
+                all.shift();
+                while (all.length && all[0].role === 'tool') all.shift();
+            }
+            message.toolMessages = all;
         },
 
         noteToolRun(messageId, sessionId, { server, tool, failed }) {
@@ -4822,7 +4829,7 @@ function chatApp() {
                         modelContext: this.availableModels.find(m => m.id === activeModelId)?.contextWindow || null,
                         summary: await getSummary(sessionId).catch(() => null),
                         localTools,
-                        onToolLog: lines => this.noteToolLog(assistantMessageId, sessionId, lines),
+                        onToolMessages: steps => this.keepToolMessages(assistantMessageId, sessionId, steps),
                         confirmTool: call => this.confirmToolCall(sessionId, call, requestAbortController.signal),
                         onToolRun: run => this.noteToolRun(assistantMessageId, sessionId, run),
                         onContext: info => this.setContextNote(assistantMessageId, sessionId, info),
