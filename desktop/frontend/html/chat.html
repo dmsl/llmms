@@ -18,8 +18,6 @@
       (function () {
         var t = localStorage.getItem('chatucy-theme');
         document.documentElement.dataset.theme = (t === 'dark' || t === 'light') ? t : 'light';
-        // So the loading skeleton matches a sidebar the user keeps closed.
-        if (localStorage.getItem('sidebar_open') === 'false') document.documentElement.dataset.sidebar = 'closed';
       })();
     </script>
 
@@ -118,8 +116,6 @@
 
         .app-skeleton { position: fixed; inset: 0; z-index: 3000; display: flex; background: var(--bg); }
         .app-ready .app-skeleton { display: none; }
-        .app-skeleton-sidebar { display: none; width: 15rem; flex-shrink: 0; flex-direction: column; gap: 12px; padding: 62px 12px; border-right: 1px solid var(--border); background: var(--surface-elevated); }
-        @media (min-width: 1024px) { html:not([data-sidebar="closed"]) .app-skeleton-sidebar { display: flex; } }
         .app-skeleton-main { display: flex; flex: 1; min-width: 0; flex-direction: column; }
         .app-skeleton-header { display: flex; align-items: center; gap: 12px; height: 61px; padding: 0 16px; border-bottom: 1px solid var(--border); }
         .app-skeleton-chat { display: flex; flex: 1; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 16px; }
@@ -131,6 +127,8 @@
 
         /* Animate only what moves; the contents keep their width instead of re-wrapping */
         #app-sidebar { transition: width 0.2s ease, transform 0.2s ease; }
+        /* No animation while the page is starting, or it is seen closing */
+        html:not(.app-ready) #app-sidebar { transition: none; }
         #app-sidebar > div { min-width: 15rem; }
         @media (prefers-reduced-motion: reduce) {
             #app-sidebar { transition: none; }
@@ -1274,14 +1272,6 @@
 
     <!-- Shown until the app has started, so closed menus never flash open -->
     <div class="app-skeleton" role="status" aria-label="Loading ChatUCY">
-        <div class="app-skeleton-sidebar">
-            <div class="bone" style="height:40px;"></div>
-            <div class="bone" style="height:36px;"></div>
-            <div class="bone" style="width:55%; height:12px; margin-top:20px;"></div>
-            <div class="bone" style="width:85%; height:16px;"></div>
-            <div class="bone" style="width:70%; height:16px;"></div>
-            <div class="bone" style="width:80%; height:16px;"></div>
-        </div>
         <div class="app-skeleton-main">
             <div class="app-skeleton-header"><div class="bone" style="width:36px; height:36px;"></div><div class="bone" style="width:110px; height:14px;"></div></div>
             <div class="app-skeleton-chat">
