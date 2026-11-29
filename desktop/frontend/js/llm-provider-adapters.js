@@ -174,6 +174,32 @@ export async function probeToolSupport(rawSettings = {}, modelId) {
   return supported;
 }
 
+const OLLAMA_DEFAULT_CONTEXT = 4096;
+const ANTHROPIC_DEFAULT_CONTEXT = 100000;
+const OTHER_DEFAULT_CONTEXT = 16000;
+
+// How many tokens the model can really read. Ollama reports the size a model was
+// loaded with, which is usually far below the size the model supports.
+export async function resolveContextLimit(rawSettings, modelId, { override, modelContext } = {}) {
+  if (override) return override;
+  const settings = normalizeProviderSettings(rawSettings);
+  if (settings.providerType === PROVIDER_TYPES.ANTHROPIC) return modelContext || ANTHROPIC_DEFAULT_CONTEXT;
+
+  for (const url of resolveOllamaApiCandidateUrls(settings.baseUrl, 'ps')) {
+    try {
+      const response = await fetch(url, { headers: buildHeaders(settings), signal: AbortSignal.timeout(3000) });
+      if (!response.ok) continue;
+      const { models } = await response.json();
+      if (!Array.isArray(models)) continue;
+      const loaded = models.find(model => model.name === modelId || model.model === modelId);
+      return loaded?.context_length || OLLAMA_DEFAULT_CONTEXT;
+    } catch {
+      // not an Ollama server, or unreachable
+    }
+  }
+  return modelContext || OTHER_DEFAULT_CONTEXT;
+}
+
 export async function requestProviderCompletion(rawSettings = {}, request, handlers = {}) {
   const settings = normalizeProviderSettings(rawSettings);
   switch (settings.providerType) {

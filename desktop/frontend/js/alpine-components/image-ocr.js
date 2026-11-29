@@ -50,19 +50,22 @@ async function ensureOcrEngine() {
 async function ensureOcrWorker(lang) {
     const Tesseract = await ensureOcrEngine();
     if (!ocrWorkerPromise) {
-        ocrWorkerPromise = Tesseract.createWorker({
+        // Version 5 takes the options third; passed first they are ignored and the
+        // files are fetched from a public CDN.
+        ocrWorkerPromise = Tesseract.createWorker(lang || 'eng', 1, {
             logger: () => {},
             workerPath: OCR_ASSETS.workerPath,
             corePath: OCR_ASSETS.corePath,
-            langPath: OCR_ASSETS.langPath
+            langPath: OCR_ASSETS.langPath,
+            gzip: false
         });
+        ocrWorkerLang = lang || 'eng';
     }
 
     const worker = await ocrWorkerPromise;
     const resolvedLang = lang || 'eng';
     if (resolvedLang !== ocrWorkerLang) {
-        await worker.loadLanguage(resolvedLang);
-        await worker.initialize(resolvedLang);
+        await worker.reinitialize(resolvedLang);
         ocrWorkerLang = resolvedLang;
     }
 

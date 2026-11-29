@@ -31,6 +31,17 @@ async function imageThumbnail(file) {
     return url;
 }
 
+// A picture kept for later turns: large enough to read, small enough to store.
+export async function imageForHistory(file) {
+    const bitmap = await createImageBitmap(file);
+    const scale = Math.min(1, 1280 / Math.max(bitmap.width, bitmap.height));
+    const width = Math.max(1, Math.round(bitmap.width * scale));
+    const height = Math.max(1, Math.round(bitmap.height * scale));
+    const url = await drawToDataUrl(width, height, context => context.drawImage(bitmap, 0, 0, width, height));
+    bitmap.close();
+    return url;
+}
+
 // Resolves with '' when there is nothing to draw; the card then shows the file type.
 export async function filePreview(file) {
     try {

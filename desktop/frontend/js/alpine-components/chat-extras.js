@@ -76,14 +76,15 @@ export function chatExtras(makeId) {
 
         // ---- Reply settings, shared by all chats ----
         generation: readGenerationSettings(),
-        generationDraft: { systemPrompt: '', temperature: '', maxTokens: '' },
+        generationDraft: { systemPrompt: '', temperature: '', maxTokens: '', contextTokens: '' },
         generationSaved: false,
 
         loadGenerationDraft() {
             this.generationDraft = {
                 systemPrompt: this.generation.systemPrompt || '',
                 temperature: this.generation.temperature ?? '',
-                maxTokens: this.generation.maxTokens ?? ''
+                maxTokens: this.generation.maxTokens ?? '',
+                contextTokens: this.generation.contextTokens ?? ''
             };
             this.generationSaved = false;
         },
@@ -93,7 +94,8 @@ export function chatExtras(makeId) {
             this.generation = {
                 systemPrompt: draft.systemPrompt.trim(),
                 temperature: toOptionalNumber(draft.temperature, 0, 2),
-                maxTokens: toOptionalNumber(Math.round(draft.maxTokens) || '', 1, 200000)
+                maxTokens: toOptionalNumber(Math.round(draft.maxTokens) || '', 1, 200000),
+                contextTokens: toOptionalNumber(Math.round(draft.contextTokens) || '', 1024, 2000000)
             };
             localStorage.setItem(GENERATION_SETTINGS_KEY, JSON.stringify(this.generation));
             this.loadGenerationDraft();
