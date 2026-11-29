@@ -3,11 +3,10 @@
 // Messages in: { type, jobId, payload }. Out: 'progress', then 'result' or 'error'.
 
 import { chunkText } from './chunker.js';
-import { embed, loadModel } from './embedder.js';
+import { batchSize, currentBackend, embed, loadModel } from './embedder.js';
 import { hybridSearch } from './search.js';
 import { clearChunks, countChunks, deleteChunks, findChunks, putChunks } from './store.js';
 
-const BATCH_SIZE = 8;
 const cancelled = new Set();
 
 function throwIfCancelled(jobId) {
@@ -42,9 +41,11 @@ async function indexText({ text, descriptor, limits }, jobId, report) {
     }
 
     const records = [];
-    for (let i = 0; i < chunks.length; i += BATCH_SIZE) {
+    const startedAt = performance.now();
+    const size = batchSize();
+    for (let i = 0; i < chunks.length; i += size) {
         throwIfCancelled(jobId);
-        const batch = chunks.slice(i, i + BATCH_SIZE);
+        const batch = chunks.slice(i, i + size);
         const vectors = await embed(batch, 'passage');
         batch.forEach((chunk, j) => records.push({
             ...scope,
@@ -55,14 +56,22 @@ async function indexText({ text, descriptor, limits }, jobId, report) {
             text: chunk,
             vector: vectors[j]
         }));
-        report({ stage: 'index', processedChunks: records.length, totalChunks: chunks.length });
+        report({ stage: 'index', processedChunks: records.length, totalChunks: chunks.length, backend: currentBackend() });
     }
 
     // Replace the old passages only once all new ones are ready.
     await deleteChunks(scope);
     await putChunks(records);
     const estimatedBytes = records.reduce((sum, record) => sum + record.text.length * 2 + record.vector.byteLength, 0);
-    return { success: true, chunkCount: records.length, fileId, estimatedBytes, extractedTextBytes };
+    return {
+        success: true,
+        chunkCount: records.length,
+        fileId,
+        estimatedBytes,
+        extractedTextBytes,
+        backend: currentBackend(),
+        seconds: Math.round((performance.now() - startedAt) / 100) / 10
+    };
 }
 
 async function retrieve({ query, maxResults, filters, options }, jobId, report) {

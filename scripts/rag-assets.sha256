@@ -1,4 +1,5 @@
 cb99455288675345e1a4f411438d5d0adbba5fbd3a67ea4fb03c015433b996c1  models/Xenova/multilingual-e5-small/config.json
+0e0fe349c99ea21c6f3aa273af21f7fb753c1e1174ef1647032029c2be3251c3  models/Xenova/multilingual-e5-small/onnx/model_fp16.onnx
 f80102d3f2a1229f387d3c81909990d8945513e347b0eab049f7de3c6f98c193  models/Xenova/multilingual-e5-small/onnx/model_quantized.onnx
 d05497f1da52c5e09554c0cd874037a083e1dc1b9cfd48034d1c717f1afc07a7  models/Xenova/multilingual-e5-small/special_tokens_map.json
 0b44a9d7b51c3c62626640cda0e2c2f70fdacdc25bbbd68038369d14ebdf4c39  models/Xenova/multilingual-e5-small/tokenizer.json

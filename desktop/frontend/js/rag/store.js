@@ -5,6 +5,33 @@ const STORE = 'chunks';
 
 let opening = null;
 
+// Every passage, kept in memory after the first search: reading the database and
+// splitting the text into words again for each question is the slow part.
+let cached = null;
+
+// Other tabs have their own worker, so they are told to reload after a change.
+const changes = new BroadcastChannel(DB_NAME);
+changes.onmessage = () => { cached = null; };
+
+function allChunks() {
+    cached ??= transaction('readonly', store => {
+        const result = { value: [] };
+        const request = store.getAll();
+        request.onsuccess = () => { result.value = request.result; };
+        return result;
+    }).catch(error => {
+        cached = null;
+        throw error;
+    });
+    return cached;
+}
+
+function changed(result) {
+    cached = null;
+    changes.postMessage('changed');
+    return result;
+}
+
 function openDatabase() {
     opening ??= new Promise((resolve, reject) => {
         const request = indexedDB.open(DB_NAME, 1);
@@ -35,60 +62,42 @@ async function transaction(mode, work) {
     });
 }
 
-// Visit the records matching `filters`, using the file index when files are named.
-function visit(store, filters, onRecord) {
-    const fileIds = filters.fileId ? [filters.fileId] : filters.fileIds;
-    const requests = fileIds
-        ? fileIds.map(fileId => store.index('fileId').openCursor(IDBKeyRange.only(fileId)))
-        : [store.openCursor()];
-    for (const request of requests) {
-        request.onsuccess = () => {
-            const cursor = request.result;
-            if (!cursor) return;
-            if (matches(cursor.value, filters)) onRecord(cursor);
-            cursor.continue();
-        };
-    }
-}
-
-export function findChunks(filters = {}) {
-    return transaction('readonly', store => {
-        const result = { value: [] };
-        visit(store, filters, cursor => result.value.push(cursor.value));
-        return result;
-    });
+export async function findChunks(filters = {}) {
+    return (await allChunks()).filter(record => matches(record, filters));
 }
 
 export function deleteChunks(filters = {}) {
     return transaction('readwrite', store => {
         const result = { value: 0 };
-        visit(store, filters, cursor => {
-            cursor.delete();
-            result.value += 1;
-        });
+        const request = store.openCursor();
+        request.onsuccess = () => {
+            const cursor = request.result;
+            if (!cursor) return;
+            if (matches(cursor.value, filters)) {
+                cursor.delete();
+                result.value += 1;
+            }
+            cursor.continue();
+        };
         return result;
-    });
+    }).then(changed);
 }
 
 export function putChunks(records) {
     return transaction('readwrite', store => {
-        for (const record of records) store.put(record);
+        // Copies, so nothing cached on a record in memory is ever written.
+        for (const record of records) store.put({ ...record });
         return { value: records.length };
-    });
+    }).then(changed);
 }
 
-export function countChunks() {
-    return transaction('readonly', store => {
-        const result = { value: 0 };
-        const request = store.count();
-        request.onsuccess = () => { result.value = request.result; };
-        return result;
-    });
+export async function countChunks() {
+    return (await allChunks()).length;
 }
 
 export function clearChunks() {
     return transaction('readwrite', store => {
         store.clear();
         return { value: true };
-    });
+    }).then(changed);
 }
