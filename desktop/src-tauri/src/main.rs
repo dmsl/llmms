@@ -1,11 +1,11 @@
 // No console window on Windows in release builds.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use agent_tools::Workspace;
+use agent_tools::{Approval, Workspace};
 use serde_json::Value;
 use std::sync::{Arc, Mutex};
 use tauri::{async_runtime::spawn_blocking, AppHandle, State, Url, WebviewWindowBuilder};
-use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
+use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind, MessageDialogResult};
 use tauri_plugin_opener::OpenerExt;
 
 /// The folder the agent works in. Only the native folder picker can set it, so
@@ -49,16 +49,24 @@ async fn agent_run(app: AppHandle, open: State<'_, Open>, name: String, args: Va
     spawn_blocking(move || {
         // Asked here, in a native window, so that nothing running in the page
         // can approve a change or a command on the user's behalf.
-        if agent_tools::needs_approval(&name) {
-            let allowed = app
+        if let Approval::Ask { text, remember } = workspace.approval(&name, &args)? {
+            // "Deny" sits where closing the window also leads.
+            let buttons = match remember {
+                Some(label) => MessageDialogButtons::YesNoCancelCustom("Allow once".into(), label.into(), "Deny".into()),
+                None => MessageDialogButtons::OkCancelCustom("Allow once".into(), "Deny".into()),
+            };
+            let pressed = app
                 .dialog()
-                .message(workspace.describe(&name, &args)?)
+                .message(text)
                 .title("ChatUCY agent")
                 .kind(MessageDialogKind::Warning)
-                .buttons(MessageDialogButtons::OkCancelCustom("Allow".into(), "Deny".into()))
-                .blocking_show();
-            if !allowed {
-                return Err("The user did not allow this.".into());
+                .buttons(buttons)
+                .blocking_show_with_result();
+            // Anything unexpected counts as "Deny".
+            match pressed {
+                MessageDialogResult::Custom(label) if label == "Allow once" => {}
+                MessageDialogResult::Custom(label) if Some(label.as_str()) == remember => workspace.remember(&name, &args),
+                _ => return Err("The user did not allow this.".into()),
             }
         }
         workspace.run(&name, &args)

@@ -1,15 +1,18 @@
 //! The tools an agent may use on the user's computer.
 //!
-//! Every path is kept inside the folder the user picked. Commands cannot be
-//! confined that way, so they, like all changes to files, need the user's
-//! approval first (see `needs_approval`; the app asks, this crate only does).
+//! The file tools are kept inside the folder the user picked. Commands cannot be
+//! confined that way. `approval` says what the user must be asked first; the app
+//! does the asking. Nothing is sandboxed.
 
 use serde_json::{json, Value};
+use std::collections::HashSet;
+use std::ffi::OsStr;
 use std::fs;
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::mpsc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{mpsc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -46,13 +49,41 @@ pub fn definitions() -> Value {
     ])
 }
 
-/// Reading is free; anything that changes the computer is not.
-pub fn needs_approval(name: &str) -> bool {
-    !matches!(name, "read_file" | "list_files" | "search_files")
+/// What has to happen before a tool runs.
+#[derive(Debug)]
+pub enum Approval {
+    Free,
+    Ask {
+        text: String,
+        /// The label for "do not ask again", where that is offered at all.
+        remember: Option<&'static str>,
+    },
+}
+
+/// What the user chose not to be asked about, until the folder is closed.
+#[derive(Default)]
+struct Allowed {
+    edits: AtomicBool,
+    commands: Mutex<HashSet<String>>,
 }
 
 pub struct Workspace {
     root: PathBuf,
+    allowed: Allowed,
+}
+
+// The only commands that run unasked: they report and change nothing. Options
+// are matched exactly. There is no `cat`: it could read files outside the folder.
+const LS_OPTIONS: &[&str] = &["-l", "-a", "-la", "-al", "-1"];
+const GIT_STATUS_OPTIONS: &[&str] = &["-s", "-b", "-sb", "--short", "--branch", "--porcelain"];
+const GIT_LOG_OPTIONS: &[&str] = &["--oneline", "--stat", "--graph", "-1", "-3", "-5", "-10", "-20", "-50"];
+// Repository settings that can make git run another program.
+const GIT_RISKY: &[&str] = &["filter", "fsmonitor", "pager", "include", "hookspath", "gpg", "textconv", "external", "worktree", "alias"];
+
+/// A command run without a shell and without asking.
+enum Simple {
+    Folder,
+    Program(PathBuf, Vec<String>),
 }
 
 fn string<'a>(args: &'a Value, key: &str) -> Result<&'a str, String> {
@@ -73,7 +104,7 @@ impl Workspace {
         if !root.is_dir() {
             return Err("Not a folder".into());
         }
-        Ok(Self { root })
+        Ok(Self { root, allowed: Allowed::default() })
     }
 
     pub fn root(&self) -> &Path {
@@ -115,28 +146,112 @@ impl Workspace {
         String::from_utf8(bytes).map_err(|_| format!("{path} is not a text file"))
     }
 
-    /// What the user is asked to approve.
-    pub fn describe(&self, name: &str, args: &Value) -> Result<String, String> {
+    /// Writing inside .git can plant a hook that runs later.
+    fn protected(&self, file: &Path) -> bool {
+        file.strip_prefix(&self.root).unwrap_or(file).components().any(|part| {
+            // Windows ignores case and trailing dots and spaces.
+            let name = part.as_os_str().to_string_lossy().to_lowercase();
+            matches!(name.trim_end_matches(['.', ' ']), ".git" | "git~1")
+        })
+    }
+
+    fn git_is_plain(&self) -> bool {
+        let Some(git) = self.root.ancestors().map(|dir| dir.join(".git")).find(|git| git.exists()) else {
+            return false; // a folder can be a repository without a .git inside
+        };
+        let Ok(config) = fs::read_to_string(git.join("config")) else { return false };
+        let config = config.to_lowercase();
+        !GIT_RISKY.iter().any(|word| config.contains(word))
+    }
+
+    /// An installed program, never one that came with the project.
+    fn installed(&self, name: &str) -> Option<PathBuf> {
+        let file = if cfg!(windows) { format!("{name}.exe") } else { name.to_string() };
+        std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
+            .filter(|dir| dir.is_absolute())
+            .filter_map(|dir| dunce::canonicalize(dir.join(&file)).ok())
+            .find(|program| program.is_file() && !program.starts_with(&self.root))
+    }
+
+    /// The command as one program call, if it is harmless enough to run unasked.
+    fn simple(&self, command: &str) -> Option<Simple> {
+        // Anything a shell would treat specially is not simple.
+        if !command.chars().all(|c| c.is_ascii_alphanumeric() || " _./-".contains(c)) {
+            return None;
+        }
+        let words: Vec<&str> = command.split_whitespace().collect();
+        let known = |options: &[&str], rest: &[&str]| rest.iter().all(|word| options.contains(word));
+        let owned = |words: &[&str]| words.iter().map(|word| word.to_string()).collect::<Vec<_>>();
+        match words.as_slice() {
+            ["pwd"] => Some(Simple::Folder),
+            ["ls", rest @ ..] => {
+                let fine = rest.iter().all(|word| {
+                    LS_OPTIONS.contains(word) || (!word.starts_with('-') && self.resolve(word).is_ok())
+                });
+                fine.then(|| self.installed("ls")).flatten().map(|ls| Simple::Program(ls, owned(rest)))
+            }
+            ["git", verb @ ("status" | "log"), rest @ ..] => {
+                let options = if *verb == "status" { GIT_STATUS_OPTIONS } else { GIT_LOG_OPTIONS };
+                if !known(options, rest) || !self.git_is_plain() {
+                    return None;
+                }
+                // Switch off what could start another program.
+                let mut args = owned(&["--no-pager", "-c", "core.fsmonitor=false", "-c", "log.showSignature=false", verb]);
+                if *verb == "status" {
+                    args.push("--ignore-submodules=all".into());
+                }
+                args.extend(owned(rest));
+                Some(Simple::Program(self.installed("git")?, args))
+            }
+            _ => None,
+        }
+    }
+
+    pub fn approval(&self, name: &str, args: &Value) -> Result<Approval, String> {
         match name {
+            "read_file" | "list_files" | "search_files" => Ok(Approval::Free),
             "run_command" => {
                 let command = string(args, "command")?;
+                if self.simple(command).is_some() || self.allowed.commands.lock().unwrap().contains(command) {
+                    return Ok(Approval::Free);
+                }
                 if command.chars().count() > MAX_COMMAND_CHARS {
                     return Err("The command is too long to show for approval".into());
                 }
-                Ok(format!("Run this command in {}?\n\n{command}", self.root.display()))
+                Ok(Approval::Ask {
+                    text: format!("Run this command in {}?\n\n{command}", self.root.display()),
+                    remember: Some("Always this command"),
+                })
             }
-            "write_file" => {
-                let (path, content) = (string(args, "path")?, string(args, "content")?);
-                let verb = if self.resolve(path)?.exists() { "Replace" } else { "Create" };
-                Ok(format!("{verb} {path} ({} lines)?\n\n{}", content.lines().count(), shorten(content, 800)))
-            }
-            "edit_file" => {
+            "write_file" | "edit_file" => {
                 let path = string(args, "path")?;
-                self.resolve(path)?;
-                Ok(format!("Edit {path}?\n\nRemove:\n{}\n\nAdd:\n{}",
-                           shorten(string(args, "old_string")?, 400), shorten(string(args, "new_string")?, 400)))
+                let file = self.resolve(path)?;
+                let protected = self.protected(&file);
+                if !protected && self.allowed.edits.load(Ordering::SeqCst) {
+                    return Ok(Approval::Free);
+                }
+                let text = if name == "write_file" {
+                    let content = string(args, "content")?;
+                    let verb = if file.exists() { "Replace" } else { "Create" };
+                    format!("{verb} {path} ({} lines)?\n\n{}", content.lines().count(), shorten(content, 800))
+                } else {
+                    format!("Edit {path}?\n\nRemove:\n{}\n\nAdd:\n{}",
+                            shorten(string(args, "old_string")?, 400), shorten(string(args, "new_string")?, 400))
+                };
+                Ok(Approval::Ask { text, remember: (!protected).then_some("Allow all edits") })
             }
             _ => Err(format!("Unknown tool: {name}")),
+        }
+    }
+
+    /// The user chose "do not ask again" for this call.
+    pub fn remember(&self, name: &str, args: &Value) {
+        match (name, args["command"].as_str()) {
+            ("run_command", Some(command)) => {
+                self.allowed.commands.lock().unwrap().insert(command.to_string());
+            }
+            ("write_file" | "edit_file", _) => self.allowed.edits.store(true, Ordering::SeqCst),
+            _ => {}
         }
     }
 
@@ -256,7 +371,11 @@ impl Workspace {
     fn run_command(&self, args: &Value) -> Result<String, String> {
         let command = string(args, "command")?;
         let seconds = args["timeout"].as_u64().unwrap_or(DEFAULT_TIMEOUT_SECS).clamp(1, MAX_TIMEOUT_SECS);
-        let mut shell = shell(command);
+        let mut shell = match self.simple(command) {
+            Some(Simple::Folder) => return Ok(format!("{}\n", self.root.display())),
+            Some(Simple::Program(program, args)) => direct(&program, &args),
+            None => shell(command),
+        };
         shell.current_dir(&self.root).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
         let mut child = shell.spawn().map_err(|e| format!("Could not start: {e}"))?;
 
@@ -357,6 +476,17 @@ fn loose_match(text: &str, old: &str) -> Result<Option<String>, String> {
         original.truncate(original.trim_end_matches(['\r', '\n']).len());
     }
     Ok(Some(original))
+}
+
+/// One program, no shell in between.
+fn direct(program: impl AsRef<OsStr>, args: &[String]) -> Command {
+    let mut command = Command::new(program);
+    command.args(args).env("GIT_OPTIONAL_LOCKS", "0");
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut command, 0);
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(&mut command, 0x0800_0000); // no window
+    command
 }
 
 #[cfg(unix)]
