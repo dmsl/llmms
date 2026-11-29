@@ -3,9 +3,17 @@
 The website's frontend plus an agent that can work in a folder on your computer.
 The tools are in `../agent-tools` (`cargo test` there needs no system libraries).
 
-- Reading, listing and searching stay inside the folder you open.
-- Writing, editing and running commands ask first, in a native window.
-- A command you allow runs as you and is **not** confined to the folder.
+| Action | Asked first? |
+|---|---|
+| Read, list, search in the folder | No |
+| `pwd`, `ls`, `git status`, `git log` (exact options, no shell) | No |
+| Write or edit a file | Yes, or "Allow all edits" until the folder is closed |
+| Write inside `.git` | Always |
+| Any other command | Yes, or "Always this command" (that exact text) |
+
+The question is a native window, which the page cannot click. A command you allow
+runs as you and is **not** confined to the folder. After "Allow all edits", a
+changed script runs the next time you allow a command that uses it.
 
 ## How the agent works
 
@@ -17,7 +25,7 @@ output, drops old output to stay in the context, sends earlier calls and results
 real tool messages (a text summary of them made small models fake calls),
 and reads `AGENTS.md` or `CLAUDE.md` from the project.
 
-Unlike Codex it has **no sandbox**: approval is the only guard for commands.
+Unlike Codex it has **no sandbox**: these rules are the only guard.
 
 ## Build
 
@@ -40,4 +48,4 @@ Windows: install the Microsoft C++ Build Tools, then in `desktop\src-tauri`:
   requests need to go through Rust there.
 - No automatic updates or code signing.
 - No streaming or visible intermediate messages while the agent works.
-- No sandbox, no "always allow" for safe commands, no background commands.
+- No sandbox, no background commands. On Windows `ls` runs unasked only if an `ls.exe` is installed.
