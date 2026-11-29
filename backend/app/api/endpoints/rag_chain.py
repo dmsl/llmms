@@ -16,6 +16,7 @@ import threading
 import time
 import uuid
 import base64
+import hashlib
 import io
 from typing import Dict
 
@@ -25,6 +26,7 @@ from pydantic import BaseModel, Field
 import ollama
 from werkzeug.datastructures import FileStorage
 
+from app.config import MAX_CONTENT_LENGTH
 from app.utils.file_extraction import handle_text_extraction
 from app.utils.rag_session import SessionRAG
 
@@ -289,8 +291,9 @@ retrieval_lock = threading.Lock()
 
 class RetrieveRequest(BaseModel):
     sessionId: str = Field(..., min_length=32, max_length=64)
-    query: str = Field(..., min_length=1)
-    files: list = Field(default_factory=list)
+    query: str = Field(..., min_length=1, max_length=4000)
+    files: list = Field(default_factory=list, max_length=5)
+    resume: bool = False
 
 
 def _drop_retrieval_session(session_id: str):
@@ -310,7 +313,7 @@ def _get_retrieval_session(session_id: str, create: bool):
                 return None
             while len(retrieval_sessions) >= RETRIEVAL_MAX_SESSIONS:
                 _drop_retrieval_session(min(retrieval_sessions, key=lambda k: retrieval_sessions[k]["used"]))
-            retrieval_sessions[session_id] = {"rag": SessionRAG(), "files": [], "used": now}
+            retrieval_sessions[session_id] = {"rag": SessionRAG(), "files": {}, "used": now}
         entry = retrieval_sessions[session_id]
         entry["used"] = now
         return entry
@@ -319,7 +322,8 @@ def _get_retrieval_session(session_id: str, create: bool):
 # A plain function so FastAPI runs the blocking embedding calls in a worker thread.
 @router.post("/rag_retrieve")
 def rag_retrieve(body: RetrieveRequest):
-    entry = _get_retrieval_session(body.sessionId, create=bool(body.files))
+    # A resumed session that is gone must not be silently replaced by an empty one.
+    entry = _get_retrieval_session(body.sessionId, create=bool(body.files) and not body.resume)
     if entry is None:
         return JSONResponse({"error": "session_expired"}, status_code=410)
 
@@ -328,12 +332,19 @@ def rag_retrieve(body: RetrieveRequest):
         name = "<invalid file>"
         try:
             name = os.path.basename(info["fileName"])
-            if name in entry["files"]:
+            if len(info["fileData"]) > MAX_CONTENT_LENGTH * 4 // 3 + 4:
+                errors.append(f"{name}: file is larger than 16 MB")
+                continue
+            digest = hashlib.sha256(info["fileData"].encode()).hexdigest()
+            if entry["files"].get(name) == digest:
                 continue
             storage, _, _ = base64_to_file(info["fileData"], name, info.get("fileType", ""))
+            # Same name, new content: drop the old chunks first.
+            if entry["files"].pop(name, None):
+                entry["rag"].remove_document(name)
             result = entry["rag"].add_file(file=storage)
             if result["success"]:
-                entry["files"].append(name)
+                entry["files"][name] = digest
             else:
                 errors.append(f"{name}: {result.get('error')}")
         except Exception as exc:
@@ -348,7 +359,7 @@ def rag_retrieve(body: RetrieveRequest):
         logger.error("Retrieval failed: %s", exc, exc_info=True)
         return JSONResponse({"error": "Retrieval failed"}, status_code=500)
 
-    return JSONResponse({"chunks": chunks, "files": entry["files"], "errors": errors})
+    return JSONResponse({"chunks": chunks, "files": list(entry["files"]), "errors": errors})
 
 
 @router.post("/local_rag_chain")

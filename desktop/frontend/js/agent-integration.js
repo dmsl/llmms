@@ -219,9 +219,9 @@ export async function askAgent(
   const documents = uploads.filter(file => !file.type.startsWith('image/'));
   const images = uploads.filter(file => file.type.startsWith('image/'));
   // Heavy RAG: the server only finds the relevant text; the chosen provider answers.
-  const promptText = handlers?.serverRagAllowed === false && !documents.length
+  const promptText = handlers?.serverRagAllowed === false
     ? userMessage
-    : await addServerDocumentContext(userMessage, documents, sessionId, handlers?.abortSignal);
+    : await addServerDocumentContext(userMessage, documents, sessionId, handlers?.abortSignal, handlers?.retrievalQuery || userMessage);
 
   const modelSupportsTooling = await supportsToolsFromProvider(model);
   const hasAvailableTools = Array.isArray(toolSchemas) && toolSchemas.length > 0;
@@ -1087,9 +1087,9 @@ function writeServerRagSession(chatId, serverId) {
   }
 }
 
-async function addServerDocumentContext(question, documents, chatId, signal) {
+async function addServerDocumentContext(prompt, documents, chatId, signal, query) {
   const known = chatId ? readServerRagSessions()[chatId] : null;
-  if (!documents.length && !known) return question;
+  if (!documents.length && !known) return prompt;
 
   const serverId = known || crypto.randomUUID();
   const files = await Promise.all(documents.map(async file => ({
@@ -1101,17 +1101,20 @@ async function addServerDocumentContext(question, documents, chatId, signal) {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     signal: signal || undefined,
-    body: JSON.stringify({ sessionId: serverId, query: question, files })
-  }).catch(error => ({ ok: false, status: 0, json: async () => ({ error: error.message }) }));
+    body: JSON.stringify({ sessionId: serverId, query: query.slice(0, 4000), files, resume: Boolean(known) })
+  }).catch(error => {
+    if (error.name === 'AbortError') throw error;
+    return { ok: false, status: 0, json: async () => ({ error: error.message }) };
+  });
 
   const payload = await response.json().catch(() => ({}));
   if (!response.ok) {
-    if (chatId) writeServerRagSession(chatId, null);
+    // Only a session the server says is gone is forgotten; other failures can be retried.
     if (response.status === 410) {
+      if (chatId) writeServerRagSession(chatId, null);
       throw new Error('The server no longer has your documents. Attach them again, or send again to continue without them.');
     }
-    const hint = documents.length ? '' : ' Send again to continue without the documents.';
-    throw new Error(`Document search failed: ${payload.error || response.status}.${hint}`);
+    throw new Error(`Document search failed: ${payload.error || response.status}. Try again.`);
   }
 
   if (chatId) writeServerRagSession(chatId, serverId);
@@ -1122,7 +1125,7 @@ async function addServerDocumentContext(question, documents, chatId, signal) {
 ${(payload.chunks || []).join('\n\n---\n\n')}
 </documents>
 
-Question: ${question}`;
+Question: ${prompt}`;
 }
 
 function fileToBase64(file) {
