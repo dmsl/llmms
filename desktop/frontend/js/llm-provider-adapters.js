@@ -1279,10 +1279,22 @@ function mapInternalMessagesToOllama(messages) {
       return normalized;
     }
 
-    return {
+    const normalized = {
       role: message.role,
       content: contentToText(message.content)
     };
+    // Without these the model cannot see what it already called, and calls again.
+    if (message.role === 'assistant' && message.tool_calls?.length) {
+      normalized.tool_calls = message.tool_calls.map(call => ({
+        id: call.id,
+        function: { name: call.function?.name, arguments: parseJsonObject(call.function?.arguments) }
+      }));
+    }
+    if (message.role === 'tool') {
+      normalized.tool_name = message.name || message.tool_name;
+      normalized.tool_call_id = message.tool_call_id;
+    }
+    return normalized;
   });
 }
 
