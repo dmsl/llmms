@@ -36,7 +36,7 @@ export function bm25Scores(query, documents) {
 }
 
 // Vectors are already normalised, so the dot product is the cosine similarity.
-function dot(a, b) {
+export function dot(a, b) {
     let sum = 0;
     for (let i = 0; i < a.length; i += 1) sum += a[i] * b[i];
     return sum;

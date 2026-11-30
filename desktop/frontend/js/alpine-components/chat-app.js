@@ -1613,6 +1613,12 @@ function chatApp() {
             }
         },
 
+        // Closeness of each tool to the question, using the document search model.
+        async rankTools(queries, texts) {
+            const { promise } = await this.postRagWorkerTask('rank', { queries, texts });
+            return promise;
+        },
+
         cancelRagWorkerTask(jobId) {
             if (!this.ragWorker || !jobId) return;
             this.ragWorker.postMessage({ type: 'cancel', jobId });
@@ -4642,6 +4648,7 @@ function chatApp() {
                     if (enabledBrowserTools && Array.isArray(enabledBrowserTools)) {
                         toolSchemas = enabledBrowserTools.map(tool => ({
                             name: tool.modelName,
+                            source: tool.serverName,
                             description: tool.description,
                             parameters: tool.schema || tool.inputSchema || tool.parameters
                         }));
@@ -4829,6 +4836,7 @@ function chatApp() {
                         modelContext: this.availableModels.find(m => m.id === activeModelId)?.contextWindow || null,
                         summary: await getSummary(sessionId).catch(() => null),
                         localTools,
+                        rankTools: (queries, texts) => this.rankTools(queries, texts),
                         onToolMessages: steps => this.keepToolMessages(assistantMessageId, sessionId, steps),
                         confirmTool: call => this.confirmToolCall(sessionId, call, requestAbortController.signal),
                         onToolRun: run => this.noteToolRun(assistantMessageId, sessionId, run),
