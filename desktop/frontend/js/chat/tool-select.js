@@ -88,14 +88,12 @@ export async function createToolBox(tools, { limit, query, used, pinned = () => 
 
     const chosen = new Set(catalog.filter(tool => used.has(tool.name)));
     let spent = total([...chosen]);
-    let added = 0;
     for (const tool of await closest(query)) {
-        if (chosen.size >= FIRST_PICK && added >= MIN_PICK) break;
+        if (chosen.size >= FIRST_PICK) break;
         const group = withHelpers(tool).filter(item => !chosen.has(item));
-        if (!group.length || (added >= MIN_PICK && spent + total(group) > budget)) continue;
+        if (!group.length || (chosen.size >= MIN_PICK && spent + total(group) > budget)) continue;
         group.forEach(item => chosen.add(item));
         spent += total(group);
-        added += group.length;
     }
 
     const finderName = tools.some(tool => tool.name === 'find_tools') ? 'find_more_tools' : 'find_tools';
