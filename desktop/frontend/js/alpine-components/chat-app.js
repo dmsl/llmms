@@ -4355,7 +4355,7 @@ function chatApp() {
             const notes = [];
             if (parts.length) notes.push(`${parts.join(', ')} to fit this model (about ${limit.toLocaleString()} tokens).`);
             if (toolsOverflow) {
-                notes.push(`Tool definitions take about ${toolTokens.toLocaleString()} of this model's ${limit.toLocaleString()} tokens, leaving too little room. If answers are wrong or empty, turn some tools off in Settings, MCP servers, or use a model with a larger context.`);
+                notes.push(`This question, with any document passages, and the tool definitions (about ${toolTokens.toLocaleString()} tokens) do not fit well in this model's ${limit.toLocaleString()} tokens. If answers are wrong or empty, start a new chat without the documents, turn some tools off in Settings, MCP servers, or use a model with a larger context.`);
             }
             if (!notes.length) return;
             message.contextNote = notes.join(' ');
