@@ -9,6 +9,7 @@ import { CITATION_RULE, passagePrompt } from './rag/citations.js';
 import { clipMiddle, shrinkToolResults, toolResultLimit, toolResultText } from './chat/agent.js';
 import { estimateTokens, fitHistory, messageTokens, replyReserve } from './chat/context.js';
 import { summaryMessage, validSummary } from './chat/summary.js';
+import { createToolBox } from './chat/tool-select.js';
 import { resolveContextLimit } from './llm-provider-adapters.js';
 import { getTimerManager } from './utils/timer-manager.js';
 import {
@@ -235,8 +236,29 @@ export async function askAgent(
   const normalizedMode = mode === 'agent' ? 'agent' : 'ask';
 
   const aboutDocuments = Boolean(handlers?.hasPassages) || promptText !== userMessage;
+  const sendsTools = normalizedMode === 'agent' && modelSupportsTooling && hasAvailableTools;
+  const limit = await resolveContextLimit(getProviderSettings(), model, {
+    override: handlers?.generation?.contextTokens,
+    modelContext: handlers?.modelContext
+  });
+  // Many tools do not fit a request: send the ones this question needs.
+  const used = new Set(conversationHistory.flatMap(message => (message.tool_calls || []).map(call => call.function?.name)));
   const local = handlers?.localTools;
-  let messages = local ? [{ role: 'system', content: local.context }] : buildSteeringPrompts(normalizedMode, toolSchemas);
+  const box = sendsTools && !window.desktop?.isElectron
+    ? await createToolBox(toolSchemas.map(tool => ({ ...normalizeToolSchema(tool), source: tool.source })).filter(tool => tool.name), {
+      limit,
+      query: handlers?.retrievalQuery || handlers?.typedQuestion || userMessage,
+      used,
+      pinned: name => Boolean(local?.has(name)),
+      rank: handlers?.rankTools
+    })
+    : null;
+  const tools = box ? box.active : toolSchemas;
+
+  let messages = local ? [{ role: 'system', content: local.context }] : buildSteeringPrompts(normalizedMode);
+  if (box?.finderName) {
+    messages.push({ role: 'system', content: `Only some of the available tools are listed. If none of them fits the task, call ${box.finderName} before saying you cannot do it.` });
+  }
   // The general "ask follow-up questions" prompts work against answering from passages.
   if (aboutDocuments && normalizedMode === 'ask') messages = [];
   if (handlers?.generation?.systemPrompt) {
@@ -250,10 +272,9 @@ export async function askAgent(
     messages.push({ role: 'system', content: CITATION_RULE });
   }
   // Earlier tool calls can only be sent along with tools.
-  const sendsTools = normalizedMode === 'agent' && modelSupportsTooling && hasAvailableTools;
   const earlier = sendsTools ? conversationHistory : conversationHistory.filter(msg => msg.role !== 'tool' && !msg.tool_calls);
   const built = await buildMessages(earlier, promptText, images.length ? images : null);
-  messages = messages.concat(await trimToContext(messages, built, model, handlers, toolSchemas));
+  messages = messages.concat(await trimToContext(messages, built, model, handlers, tools));
 
   // Questions about documents go straight to the model, with no web search tools.
   if (aboutDocuments && (normalizedMode === 'ask' || !modelSupportsTooling || !hasAvailableTools)) {
@@ -281,24 +302,20 @@ export async function askAgent(
 
   let iterations = 0;
   const maxIterations = local ? AGENT_MAX_STEPS : 20;
-  const limit = await resolveContextLimit(getProviderSettings(), model, {
-    override: handlers?.generation?.contextTokens,
-    modelContext: handlers?.modelContext
-  });
   const reserve = replyReserve(limit, {
     maxTokens: handlers?.generation?.maxTokens,
     thinking: handlers?.thinkingSupported === true && handlers?.thinkingEnabled === true
   });
   const resultLimit = toolResultLimit(limit, TOOL_RESULT_CHAR_LIMIT);
-  const schemaTokens = estimateTokens(JSON.stringify(toolSchemas));
   let lastBatch = 0;
   let lastAssistantContent = '';
 
   while (iterations < maxIterations) {
     iterations += 1;
-    shrinkToolResults(messages, limit - reserve - schemaTokens, lastBatch);
+    // find_tools adds definitions as the task goes on.
+    shrinkToolResults(messages, limit - reserve - estimateTokens(JSON.stringify(tools)), lastBatch);
 
-    const response = await callLLM(messages, toolSchemas, model, modelSupportsTooling, {
+    const response = await callLLM(messages, tools, model, modelSupportsTooling, {
       stream: false,
       handlers,
       abortSignal: handlers?.abortSignal || null,
@@ -311,7 +328,7 @@ export async function askAgent(
       lastAssistantContent = stripToolTags(responseContent);
     }
 
-    const toolCalls = extractToolCalls(response, toolSchemas);
+    const toolCalls = extractToolCalls(response, tools);
     const executionPlan = buildExecutionPlan(toolCalls);
     const normalizedToolCalls = executionPlan.map((toolCall) => ({
       id: toolCall.id,
@@ -332,7 +349,8 @@ export async function askAgent(
     const cutOff = [response?.finishReason, response?.incompleteReason].some(reason => /length|max_(output_)?tokens/i.test(String(reason || '')));
     const toolResults = cutOff
       ? executionPlan.map(({ id, name }) => ({ id, name, success: false, error: 'Not run: your reply was cut off by the length limit. Send the call again, in smaller steps.' }))
-      : await executeTools(executionPlan, { alreadyPlanned: true, handlers });
+      : await executeTools(executionPlan, { alreadyPlanned: true, handlers: { ...handlers, toolBox: box } });
+    executionPlan.forEach(call => used.add(call.name));
     lastBatch = toolResults.length;
     const assistantContent = stripToolTags(getMessageContentText(assistantMessage?.content));
     messages.push({
@@ -575,7 +593,7 @@ async function runMiniSearchLoop(messages, model, userMessage, options = {}) {
   }
 }
 
-function buildSteeringPrompts(mode, toolSchemas = []) {
+function buildSteeringPrompts(mode) {
   const prompts = [
     {
       role: 'system',
@@ -591,16 +609,12 @@ function buildSteeringPrompts(mode, toolSchemas = []) {
     return prompts;
   }
 
-  let instructions = `You are a tool-using assistant. Use the available tools only when they are necessary to complete the user's request.
+  const instructions = `You are a tool-using assistant. Use the available tools only when they are necessary to complete the user's request.
 
 RULES:
 - Do not mention tools that are unavailable.
 - Prefer a direct answer when tools are not needed.
 - If you use a tool, base your answer on the result and keep the final response concise.`;
-
-  if (toolSchemas.length > 0) {
-    instructions += `\n\nAvailable tools:\n${toolSchemas.map(tool => `- ${tool.name}: ${tool.description || 'No description'}`).join('\n')}`;
-  }
 
   prompts.push({
     role: 'developer',
@@ -1055,6 +1069,11 @@ async function executeTools(toolCalls, options = {}) {
     for (const toolCall of plannedCalls) {
       try {
         if (toolCall.invalid) throw new Error('The arguments were not a valid JSON object. Send the call again.');
+
+        if (handlers.toolBox?.finderName === toolCall.name) {
+          results.push({ id: toolCall.id, name: toolCall.name, result: await handlers.toolBox.find(toolCall.args?.query), success: true });
+          continue;
+        }
 
         // The desktop app's own tools run on this computer, not on an MCP server.
         const local = handlers.localTools;
