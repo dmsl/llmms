@@ -3,11 +3,16 @@
 
 import { tokenize } from './search.js';
 
-export const CITATION_RULE = `You answer questions about the user's documents, using the numbered passages in their message.
+// Passages are found for every question in a chat with documents, so the model
+// decides whether this question is about them.
+export const CITATION_RULE = `Numbered passages from the user's documents come with this message. They are found automatically, so they may have nothing to do with the question.
+When the question is about the documents, or points at something without naming it ("explain this", "summarise it"):
+- Answer from the passages, and give only what answers the question.
 - The user may use everyday words for something the passages call by a technical term. Work out which term they mean, and begin with that match and the answer.
-- Give only what answers the question.
 - Put the passage number after each fact, such as [1]. Use only numbers that appear.
-- If nothing in the passages relates to the question, say so. Never invent values.`;
+- If the documents should hold the answer but the passages do not, say so. Never invent values.
+When the question is about something else:
+- Ignore the passages and do not mention them or the documents. Answer as you normally would, calling a tool if one helps.`;
 
 const SHORT_QUESTION_WORDS = 8;
 
@@ -24,7 +29,7 @@ export function passagePrompt(question, passages, typedQuestion = question) {
     const listed = passages
         .map(({ n, source, location, text }) => `[${n}] (${[source, location].filter(Boolean).join(', ')})\n${text}`)
         .join('\n\n');
-    return `Passages from the user's documents:\n\n${listed}\n\nQuestion: ${question}\n\nCite passage numbers, for example [1]. Reply in the language this question is written in: "${typedQuestion.slice(0, 300)}"`;
+    return `Passages from the user's documents:\n\n${listed}\n\nQuestion: ${question}\n\nIf you use the passages, cite their numbers, for example [1]. If the question is about something else, ignore them. Reply in the language this question is written in: "${typedQuestion.slice(0, 300)}"`;
 }
 
 // Matches [2] and [1, 3].
