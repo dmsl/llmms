@@ -1,0 +1,2 @@
+# The home page is at /. Send the old address there.
+Redirect 302 /home.html /
