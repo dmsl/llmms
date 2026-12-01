@@ -508,6 +508,28 @@ async function executeMiniSearchCommand(command, defaultQuery) {
   };
 }
 
+// Pass a reply on as it arrives, but never show a search command, which can
+// reach us in pieces.
+function hideMiniCommand(onEvent) {
+  const tag = '<mini_tool>';
+  let held = '';
+  let isCommand = false;
+  return event => {
+    if (event.type !== 'delta') return onEvent?.(event);
+    if (isCommand) return;
+    held += event.delta || '';
+    let end = held.toLowerCase().indexOf(tag);
+    isCommand = end !== -1;
+    if (!isCommand) {
+      // Keep back an ending that may turn out to be the start of the tag.
+      const open = held.lastIndexOf('<');
+      end = open !== -1 && tag.startsWith(held.slice(open).toLowerCase()) ? open : held.length;
+    }
+    if (end > 0) onEvent?.({ type: 'delta', delta: held.slice(0, end) });
+    held = held.slice(end);
+  };
+}
+
 async function runMiniSearchLoop(messages, model, userMessage, options = {}) {
   const runSimpleAskFallback = () =>
     callLLM(messages, [], model, false, {
@@ -534,8 +556,8 @@ async function runMiniSearchLoop(messages, model, userMessage, options = {}) {
 
     for (let step = 0; step < MINI_SEARCH_MAX_STEPS; step++) {
       const response = await callLLM(loopMessages, [], model, false, {
-        stream: false,
-        handlers: options.handlers,
+        stream: true,
+        handlers: { ...options.handlers, onEvent: hideMiniCommand(options.handlers?.onEvent) },
         abortSignal: options.abortSignal || null,
         thinkingEnabled: options.thinkingEnabled === true,
         thinkingSupported: options.thinkingSupported === true
