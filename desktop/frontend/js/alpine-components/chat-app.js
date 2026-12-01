@@ -471,8 +471,6 @@ function chatApp() {
         ragWorkerReady: false,
         ragWorkerJobs: {},
         ragWorkerJobSeq: 0,
-        activeIndexJobId: null,
-        activeRetrievalJobId: null,
         uploadedFile: null,
         uploadedFileName: '',
         uploadedFilePreview: null, // Base64 preview for images
@@ -1622,11 +1620,6 @@ function chatApp() {
             return promise;
         },
 
-        cancelRagWorkerTask(jobId) {
-            if (!this.ragWorker || !jobId) return;
-            this.ragWorker.postMessage({ type: 'cancel', jobId });
-        },
-
         async extractTextForLocalRag(file) {
             await ensureRagLoaded();
             if (!window.ChatUcyDocumentParser?.extractText) {
@@ -1900,14 +1893,10 @@ function chatApp() {
             if (!session || !fileId) return;
 
             const ref = this.getSessionDocumentRefs(sessionId).find(item => item?.fileId === fileId);
-            const workspaceId = ref?.workspaceId ?? this.getCurrentWorkspaceIdForSession(sessionId);
-            const chatId = ref?.chatId ?? sessionId;
-
             await this.ragTask('delete', {
                 filters: {
                     sourceType: ref?.sourceType || 'chatAttachment',
-                    workspaceId,
-                    chatId,
+                    chatId: ref?.chatId ?? sessionId,
                     fileId
                 }
             });
@@ -2089,10 +2078,6 @@ function chatApp() {
                 error: ''
             });
 
-            if (this.activeIndexJobId) {
-                this.cancelRagWorkerTask(this.activeIndexJobId);
-            }
-
             let extractedText = '';
             try {
                 extractedText = await this.extractTextForLocalRag(file);
@@ -2131,13 +2116,7 @@ function chatApp() {
                     }
                 }
             );
-            this.activeIndexJobId = workerTask.jobId;
-            let result;
-            try {
-                result = await workerTask.promise;
-            } finally {
-                this.activeIndexJobId = null;
-            }
+            const result = await workerTask.promise;
 
             if (!result?.success) {
                 const errorMessage = result?.error || 'Unknown local indexing error';
@@ -2300,10 +2279,6 @@ function chatApp() {
                 error: ''
             });
 
-            if (this.activeIndexJobId) {
-                this.cancelRagWorkerTask(this.activeIndexJobId);
-            }
-
             let extractedText = '';
             try {
                 extractedText = await this.extractTextForLocalRag(file);
@@ -2341,13 +2316,7 @@ function chatApp() {
                     }
                 }
             );
-            this.activeIndexJobId = workerTask.jobId;
-            let result;
-            try {
-                result = await workerTask.promise;
-            } finally {
-                this.activeIndexJobId = null;
-            }
+            const result = await workerTask.promise;
 
             if (!result?.success) {
                 const errorMessage = result?.error || 'Unknown local indexing error';
@@ -2406,10 +2375,6 @@ function chatApp() {
             }
 
             const limits = getRagLimits();
-            if (this.activeRetrievalJobId) {
-                this.cancelRagWorkerTask(this.activeRetrievalJobId);
-            }
-
             const retrievalJobs = [];
             if (sessionFileIds.length > 0) {
                 this.ragLog('RAG:retrieveStart', {
@@ -2423,7 +2388,6 @@ function chatApp() {
                     maxResults: limits.RETRIEVAL_TOP_K || 5,
                     filters: {
                         sourceType: 'chatAttachment',
-                        workspaceId: scope.workspaceId,
                         chatId: scope.chatId,
                         fileIds: sessionFileIds
                     },
@@ -2459,17 +2423,12 @@ function chatApp() {
             const docs = [];
             const diagnostics = [];
             for (const workerTask of retrievalJobs) {
-                this.activeRetrievalJobId = workerTask.jobId;
-                try {
-                    const result = (await workerTask.promise) || [];
-                    if (Array.isArray(result)) {
-                        docs.push(...result);
-                    } else if (result && Array.isArray(result.docs)) {
-                        docs.push(...result.docs);
-                        diagnostics.push(result.diagnostics || {});
-                    }
-                } finally {
-                    this.activeRetrievalJobId = null;
+                const result = (await workerTask.promise) || [];
+                if (Array.isArray(result)) {
+                    docs.push(...result);
+                } else if (result && Array.isArray(result.docs)) {
+                    docs.push(...result.docs);
+                    diagnostics.push(result.diagnostics || {});
                 }
             }
 
