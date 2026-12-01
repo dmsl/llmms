@@ -1219,15 +1219,26 @@ function buildAnthropicPayload(request) {
   return payload;
 }
 
-function mapInternalMessagesToOpenAI(messages) {
-  const normalized = [];
+// One system message, first. Many chat templates drop or ignore instructions
+// that are split up or placed later in the conversation.
+function mergeSystemMessages(messages) {
+  const instructions = [];
+  const rest = [];
   for (const message of messages || []) {
     if (!message) continue;
-    if (message.role === 'developer') {
-      normalized.push({ role: 'system', content: message.content });
-      continue;
+    if (message.role === 'system' || message.role === 'developer') {
+      instructions.push(contentToText(message.content));
+    } else {
+      rest.push(message);
     }
+  }
+  const content = instructions.filter(Boolean).join('\n\n');
+  return content ? [{ role: 'system', content }, ...rest] : rest;
+}
 
+function mapInternalMessagesToOpenAI(messages) {
+  const normalized = [];
+  for (const message of mergeSystemMessages(messages)) {
     normalized.push({
       ...message,
       content: normalizeOpenAIContent(message.content)
@@ -1237,14 +1248,7 @@ function mapInternalMessagesToOpenAI(messages) {
 }
 
 function mapInternalMessagesToOllama(messages) {
-  return (messages || []).map(message => {
-    if (message.role === 'developer') {
-      return {
-        role: 'system',
-        content: contentToText(message.content)
-      };
-    }
-
+  return mergeSystemMessages(messages).map(message => {
     if (Array.isArray(message.content)) {
       const text = [];
       const images = [];
