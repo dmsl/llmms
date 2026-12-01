@@ -2078,7 +2078,7 @@
                                     </div>
                                     <!-- Plain content -->
                                     <div class="md-content" x-html="window.safeHtml(message.content)" @click="openCitation($event, message)"
-                                        x-effect="message.content; message.sources; message.isStreaming || $nextTick(() => { decorateCodeBlocks($el); linkCitations($el, message.sources); })"></div>
+                                        x-effect="message.content; message.sources; message.isStreaming || $nextTick(() => { renderMath($el); decorateCodeBlocks($el); linkCitations($el, message.sources); })"></div>
                                     <div x-show="message.finishReason === 'interrupted'" style="margin-top:4px; font-size:0.68rem; color:#9ca3af;">
                                         Interrupted before it finished.
                                     </div>
