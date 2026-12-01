@@ -432,6 +432,7 @@ function chatApp() {
         selectedModel: 'Select Model',
         modelStatuses: {},
         modelLoadingHint: '',
+        drafts: {}, // per chat: the unsent text and attachments
         thinkingPreference: null,
         thinkingEnabled: false,
         autoScrollEnabled: true,
@@ -457,7 +458,7 @@ function chatApp() {
         get localRagEnabled() {
             // Before the first chat exists, show what that chat will start with.
             const session = this.getCurrentSessionRecord?.();
-            return session ? !!session.privateStoreEnabled : true;
+            return session ? !!session.privateStoreEnabled : false;
         },
         set localRagEnabled(value) {
             const session = this.getCurrentSessionRecord?.();
@@ -968,6 +969,8 @@ function chatApp() {
                 }
             });
             
+            this.$watch('currentSession', (id, previous) => this.swapDraft(previous, id));
+
             this.$watch('localRagEnabled', () => {
                 this.persistLocalRagPrefs();
             });
@@ -3408,7 +3411,7 @@ function chatApp() {
                 name: `Chat ${this.sessions.length + 1}`,
                 messages: [],
                 workspaceId: workspaceId || null,
-                privateStoreEnabled: true,
+                privateStoreEnabled: false,
                 createdAt: new Date().toISOString(),
                 updatedAt: new Date().toISOString(),
                 modelOverride: workspaceDefaults?.defaultModel || null
@@ -4092,16 +4095,11 @@ function chatApp() {
                 return;
             }
 
-            // Ollama enables thinking by default for models advertising the capability.
-            this.thinkingEnabled = this.thinkingPreference === null
-                ? true
-                : this.thinkingPreference;
+            // Off until the user switches it on.
+            this.thinkingEnabled = this.thinkingPreference === true;
         },
 
         thinkingToggleLabel() {
-            if (this.thinkingEnabled && this.thinkingPreference === null) {
-                return 'Thinking On (Default)';
-            }
             return this.thinkingEnabled ? 'Thinking On' : 'Thinking Off';
         },
 
@@ -4502,6 +4500,36 @@ function chatApp() {
             }
         },
         
+        // Keep what is in the composer with the chat being left, and bring back
+        // what was left in the one being opened.
+        swapDraft(previous, current) {
+            // With no chat before, the composer already belongs to the new one.
+            if (!previous) return;
+            this.stopVoiceInput();
+            if (this.sessions.some(s => s.id === previous)) {
+                this.drafts[previous] = { text: this.userInput, files: this.uploadedFiles };
+            } else {
+                delete this.drafts[previous];
+            }
+            const draft = this.drafts[current] || { text: '', files: [] };
+            delete this.drafts[current];
+            this.userInput = draft.text;
+            this.uploadedFiles = draft.files;
+            this.uploadedFile = draft.files.at(-1)?.file || null;
+            this.uploadedFileName = draft.files.at(-1)?.name || '';
+        },
+
+        // Remove only the files that were sent, wherever their chat's composer is now.
+        dropSentFiles(sessionId, sent) {
+            const ids = new Set(sent.map(entry => entry.id));
+            const unsent = entry => !ids.has(entry.id);
+            if (sessionId === this.currentSession) {
+                this.uploadedFiles = this.uploadedFiles.filter(unsent);
+            } else if (this.drafts[sessionId]) {
+                this.drafts[sessionId].files = this.drafts[sessionId].files.filter(unsent);
+            }
+        },
+
         async sendMessage() {
             if (!this.userInput.trim()) return;
 
@@ -4534,8 +4562,6 @@ function chatApp() {
                 } finally {
                     this.preparingSend = false;
                 }
-                // The user moved to another chat meanwhile: leave the draft unsent.
-                if (this.currentSession !== sessionId) return;
             }
             this.setModelStatus(activeModelId, 'loading');
             const hasSessionPrivateDocs = this.getSessionDocumentRefs(sessionId).length > 0;
@@ -4557,6 +4583,11 @@ function chatApp() {
                 return;
             }
 
+            // The user moved to another chat meanwhile: leave the draft unsent.
+            if (this.currentSession !== sessionId) return;
+            // Taken now: the composer may show another chat before they are read.
+            const queuedEntries = [...this.uploadedFiles];
+
             // Sending a message should return to normal chat view.
             this.workspaceDetailsOpen = false;
 
@@ -4565,7 +4596,7 @@ function chatApp() {
                 role: 'user',
                 content: this.userInput.trim(),
                 createdAt: new Date().toISOString(),
-                hasImage: this.uploadedFiles.some(entry => entry?.file?.type?.startsWith('image/'))
+                hasImage: queuedEntries.some(entry => entry?.file?.type?.startsWith('image/'))
             };
             
             const sessionMessages = this.getSessionMessages(sessionId);
@@ -4663,7 +4694,6 @@ function chatApp() {
 
                 let finalQuery = query;
                 this.localRagLastModeUsed = 'none';
-                const queuedEntries = [...this.uploadedFiles];
                 const queuedImageEntries = queuedEntries.filter(entry => entry?.file?.type?.startsWith('image/'));
                 const queuedDocumentEntries = queuedEntries.filter(entry => entry?.file && !entry.file.type.startsWith('image/'));
                 const hasImageUpload = queuedImageEntries.length > 0;
@@ -4853,7 +4883,7 @@ function chatApp() {
                 }
                 this.applyFinalProviderResponse(result, assistantMessageId, sessionId);
                 this.setModelStatus(activeModelId, 'ready');
-                this.uploadedFiles = [];
+                this.dropSentFiles(sessionId, queuedEntries);
                 this.ragLog('RAG:sendDone', { ragTraceId, sessionId, ok: true });
                 
                 // Auto-generate session name from first message

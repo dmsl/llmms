@@ -255,7 +255,7 @@ export async function askAgent(
     : null;
   const tools = box ? box.active : toolSchemas;
 
-  let messages = local ? [{ role: 'system', content: local.context }] : buildSteeringPrompts(normalizedMode);
+  let messages = local ? [{ role: 'system', content: local.context }] : buildSteeringPrompts(sendsTools ? 'agent' : 'ask');
   if (box?.finderName) {
     messages.push({ role: 'system', content: `Only some of the available tools are listed. If none of them fits the task, call ${box.finderName} before saying you cannot do it.` });
   }

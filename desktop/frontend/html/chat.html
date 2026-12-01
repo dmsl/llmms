@@ -2026,7 +2026,7 @@
                     <div class="welcome-prompts">
                         <template x-for="prompt in ['Explain a difficult idea in simple terms', 'Help me draft a polite email', 'Review my code and suggest improvements']" :key="prompt">
                             <button type="button" x-text="prompt"
-                                @click="userInput = prompt; $nextTick(() => document.querySelector('#input-area textarea').focus())"></button>
+                                @click="userInput = prompt; sendMessage()"></button>
                         </template>
                     </div>
                 </div>
