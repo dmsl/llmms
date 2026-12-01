@@ -4206,6 +4206,8 @@ function chatApp() {
         ...chatSummaries(),
         ...chatDesktop(),
         formatMessageTime,
+        // Drawn again whenever a message appears, such as after changing chats.
+        renderMath,
         decorateCodeBlocks,
         copiedMessageId: null,
 
