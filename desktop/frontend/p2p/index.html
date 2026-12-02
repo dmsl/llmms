@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LLMMS+ network · ChatUCY</title>
+<link rel="icon" type="image/png" href="/img/chatucy_logo.png">
+<script src="/js/ds-theme.js"></script>
+<link href="/css/design-system.css" rel="stylesheet">
+<link href="/css/p2p.css?v=12011914" rel="stylesheet">
+</head>
+<body>
+<header class="ds-site-header">
+  <div class="ds-container ds-site-header-inner">
+    <a href="/" class="ds-site-logo">ChatUCY</a>
+    <nav class="ds-site-nav" aria-label="Primary">
+      <a href="/" class="ds-link">Home</a>
+      <a href="/chat.html" class="ds-link">Chat</a>
+      <a href="./" class="ds-link active">Network</a>
+      <a href="/privacy.html" class="ds-link">Privacy</a>
+    </nav>
+    <div class="ds-theme-toggle" role="group" aria-label="Theme">
+      <div class="ds-theme-toggle-buttons">
+        <button type="button" data-theme-toggle="light">Light</button>
+        <button type="button" data-theme-toggle="dark">Dark</button>
+      </div>
+    </div>
+    <details class="ds-mobile-nav">
+      <summary>Menu</summary>
+      <nav aria-label="Mobile">
+        <a href="/" class="ds-link">Home</a>
+        <a href="/chat.html" class="ds-link">Chat</a>
+        <a href="./" class="ds-link active">Network</a>
+        <a href="/privacy.html" class="ds-link">Privacy</a>
+      </nav>
+    </details>
+  </div>
+</header>
+<main class="ds-container p2p-wrap">
+  <div class="p2p-head">
+    <h1>LLMMS+ network</h1>
+    <p class="p2p-sub">You have <strong>not joined</strong>. Pick any peer to enter the network as that peer and ask it a question.</p>
+    <div class="p2p-row"><a class="ds-btn ds-btn--solid" href="peer1/">Join as peer1, the seed</a></div>
+  </div>
+
+  <div class="p2p-stats">
+    <div class="ds-panel p2p-stat"><strong id="count">…</strong><span class="ds-meta">Peers answering</span></div>
+    <div class="ds-panel p2p-stat"><strong id="model-count">…</strong><span class="ds-meta">Models</span></div>
+    <div class="ds-panel p2p-stat"><strong id="ready">…</strong><span class="ds-meta">Ready copies</span></div>
+    <div class="ds-panel p2p-stat"><strong id="busy">…</strong><span class="ds-meta">Busy copies</span></div>
+  </div>
+
+  <section class="ds-panel p2p-panel">
+    <div class="p2p-title"><h2>Peers found</h2><span class="ds-meta" id="progress"></span></div>
+    <p class="p2p-sub">Hover over a peer to see the models it hosts and their state. Click to join as that peer.</p>
+    <div class="p2p-grid" id="peers" style="margin-top:var(--space-3)"></div>
+    <p class="p2p-note">Found by the seed (outlined), the only address a new peer needs. It asks each peer it hears of for its
+      routing table. This view of the whole network is only for the demo: no real peer has it.
+      Which peer holds which model is simulated: all peers share one machine and one Ollama.</p>
+  </section>
+  <div class="p2p-card" id="card" role="tooltip" hidden></div>
+</main>
+<footer class="ds-footer">
+  <div class="ds-container ds-footer-inner">
+    <span>LLMMS+ demo · University of Cyprus</span>
+    <a href="/terms.html">Terms</a>
+  </div>
+</footer>
+<script>
+const $ = id => document.getElementById(id);
+const el = (tag, text, cls) => { const e = document.createElement(tag); if (text !== undefined) e.textContent = text; if (cls) e.className = cls; return e; };
+
+function show(net) {
+  $('count').textContent = net.peers.length;
+  $('progress').textContent = `${net.known} heard of`;
+  // Rebuild only when the peers change, so a card being read does not vanish.
+  if (shown !== net.peers.join()) {
+    shown = net.peers.join();
+    hide();
+    $('peers').replaceChildren(...net.peers.map(n => {
+      const x = el('a', `peer${n}`, n === net.seed ? 'p2p-peer p2p-peer--seed' : 'p2p-peer');
+      x.href = `peer${n}/`;
+      x.setAttribute('aria-describedby', 'card');
+      x.onmouseenter = x.onfocus = () => describe(x, n);
+      x.onmouseleave = x.onblur = hide;
+      return x;
+    }));
+  }
+  const rows = Object.values(net.models);
+  $('model-count').textContent = rows.length;
+  $('ready').textContent = rows.reduce((sum, r) => sum + r.READY, 0);
+  $('busy').textContent = rows.reduce((sum, r) => sum + r.BUSY, 0);
+}
+
+let shown = '', hovered = 0;
+
+function hide() {
+  hovered = 0;
+  $('card').hidden = true;
+}
+
+function place(box) {
+  const card = $('card'), at = box.getBoundingClientRect();
+  card.style.left = Math.max(8, Math.min(at.left, innerWidth - card.offsetWidth - 8)) + 'px';
+  const below = at.bottom + 6;
+  card.style.top = (below + card.offsetHeight > innerHeight ? at.top - card.offsetHeight - 6 : below) + 'px';
+}
+
+// Asked of that peer when pointed at, so the states are those of this moment.
+async function describe(box, n) {
+  hovered = n;
+  const card = $('card');
+  card.replaceChildren(el('strong', `peer${n}`), el('div', 'Asking…'));
+  card.hidden = false;
+  place(box);
+  try {
+    const r = await fetch(`peer${n}/api/peers`, {signal: AbortSignal.timeout(8000)});
+    if (!r.ok) throw new Error(r.status);
+    const peer = await r.json();
+    if (hovered !== n) return;
+    card.replaceChildren(el('strong', `peer${n}`), ...peer.models.map(m => {
+      const row = el('div', undefined, 'p2p-card-row');
+      row.append(el('span', m.model), el('span', m.state, 'p2p-card-state ' + m.state.toLowerCase()));
+      return row;
+    }), el('div', `${peer.memory_gb} GB memory, speed class ${peer.speed} (pretend)`, 'p2p-note'));
+  } catch {
+    if (hovered !== n) return;
+    card.replaceChildren(el('strong', `peer${n}`), el('div', 'Does not answer.', 'p2p-error'));
+  }
+  place(box);
+}
+
+addEventListener('scroll', hide, {passive: true});
+
+// The seed peer does the exploring; this page only shows it.
+(async function loop() {
+  try {
+    const r = await fetch('peer1/api/network', {signal: AbortSignal.timeout(60000)});
+    if (!r.ok) throw new Error(r.status);
+    show(await r.json());
+  } catch (e) { $('progress').textContent = 'Could not reach the network: ' + e.message; }
+  setTimeout(loop, 30000);
+})();
+</script>
+</body>
+</html>
