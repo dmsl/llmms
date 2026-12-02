@@ -543,9 +543,28 @@ function chatApp() {
                     // Parse and validate JSON
                     const config = JSON.parse(this.jsonText);
                     
+                    // Also accept the common {"mcpServers": {name: {url}}} form.
+                    if (config.mcpServers && typeof config.mcpServers === 'object') {
+                        const servers = Array.isArray(config.servers) ? config.servers : [];
+                        for (const [name, entry] of Object.entries(config.mcpServers)) {
+                            if (servers.some(server => server.name === name)) continue;
+                            const authorization = entry?.headers?.Authorization || '';
+                            servers.push({
+                                name,
+                                url: entry?.url,
+                                authToken: authorization.replace(/^Bearer\s+/i, ''),
+                                enabled: true,
+                                toolStates: {},
+                                type: 'remote-web'
+                            });
+                        }
+                        config.servers = servers;
+                        delete config.mcpServers;
+                    }
+
                     // Validate structure
                     if (!config.servers || !Array.isArray(config.servers)) {
-                        this.error = 'Config must have a "servers" array';
+                        this.error = 'Config must have a "servers" array or an "mcpServers" object';
                         return;
                     }
                     
