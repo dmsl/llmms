@@ -33,3 +33,6 @@ requests>=2.31.0
 
 # Logging and utilities
 werkzeug>=3.0.0
+# LLMMS Select (CPU build of torch: --index-url https://download.pytorch.org/whl/cpu)
+torch
+transformers
