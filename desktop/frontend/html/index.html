@@ -29,6 +29,9 @@
 
     <!-- Font Awesome -->
     <link href="../vendor/fontawesome/css/all.min.css" rel="stylesheet">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;500;600;700;800&family=Inter:wght@800&family=Press+Start+2P&display=swap" rel="stylesheet">
 
     <style>
         .team-img {
@@ -83,10 +86,64 @@
             transition: border-color 0.18s, color 0.18s;
         }
         .scroll-top:hover { border-color: var(--accent); color: var(--accent); }
+
+        /* Project links reuse each project's own brand fonts, colors and button tokens. */
+        .ds-hero-actions {
+            width: min(100%, 850px);
+            margin: 28px auto 0;
+            display: grid;
+            grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+            align-items: center;
+            gap: clamp(12px, 3vw, 36px);
+        }
+        .ds-project-action { display: flex; flex-direction: column; align-items: center; gap: 11px; min-width: 0; }
+        .ds-project-note { max-width: 27ch; color: var(--muted); font-size: .72rem; line-height: 1.45; text-align: center; }
+        .ds-chatucy-note { max-width: 27ch; }
+        .ds-chatucy-brain-icon {
+            display: block;
+            flex: none;
+            width: 44px;
+            height: 40px;
+            object-fit: contain;
+            transform-origin: center;
+            will-change: transform;
+            filter: drop-shadow(0 0 7px rgba(166, 126, 255, .32));
+        }
+        .ds-msbench-button {
+            display: inline-flex; align-items: center; justify-content: center; min-height: 48px; padding: 8px 16px;
+            border: 2px solid #141414; border-radius: 0; background: #fff; color: #141414;
+            box-shadow: 5px 5px 0 #141414; text-decoration: none;
+            transition: transform .08s ease, box-shadow .08s ease, background .12s ease;
+        }
+        .ds-msbench-button:hover, .ds-msbench-button:focus-visible { background: #f1f1f1; color: #141414; }
+        .ds-msbench-button:active { transform: translate(4px, 4px); box-shadow: 1px 1px 0 #141414; }
+        .ds-msbench-wordmark { color: #111111; font: 800 30px/1 Inter, Archivo, Arial, sans-serif; letter-spacing: -.04em; white-space: nowrap; }
+        .ds-msbench-wordmark .ms { position: relative; top: .139em; margin-right: -.06em; color: #c8102e; font: 400 .79em/1 "Press Start 2P", monospace; letter-spacing: 0; -webkit-text-stroke: 1.2px #c8102e; }
+        .ds-msbench-wordmark .bench { font-weight: 800; }
+        .ds-btn.ds-chatucy-button {
+            gap: 10px; border: 1px solid var(--accent); background: var(--surface-elevated); color: var(--accent);
+            box-shadow: 4px 4px 0 rgba(106, 66, 194, .24);
+        }
+        .ds-btn.ds-chatucy-button:hover, .ds-btn.ds-chatucy-button:focus-visible {
+            border-color: var(--accent); background: rgba(106, 66, 194, .08); color: var(--accent);
+        }
+        .ds-myai-button {
+            display: inline-flex; align-items: center; justify-content: center; min-height: 48px; padding: 0 22px;
+            border: 1px solid #2f2652; border-radius: 8px; background: #17112b; color: #f1eefb;
+            text-decoration: none; transition: transform .18s, background .2s, border-color .2s;
+        }
+        .ds-myai-button:hover, .ds-myai-button:focus-visible { border-color: #8f6fe0; background: #1f1838; color: #f1eefb; }
+        .ds-myai-wordmark { color: inherit; font: 700 19px/1 "Space Grotesk", Bahnschrift, "Segoe UI", system-ui, sans-serif; letter-spacing: .02em; }
+        @font-face { font-family: "Space Grotesk"; src: url("/myai/vendor/fonts/space-grotesk-latin-wght-normal.woff2") format("woff2"); font-weight: 300 700; font-display: swap; }
         
         @media(max-width:740px){
             .about-grid,
             .team-grid { grid-template-columns: 1fr !important; }
+            .ds-hero-actions { grid-template-columns: 1fr; gap: 18px; }
+            .ds-hero-actions .chatucy-action { grid-row: 1; }
+            .ds-hero-actions .ds-project-action.msbench-action { grid-row: 2; }
+            .ds-hero-actions .ds-project-action.myai-action { grid-row: 3; }
+            .ds-chatucy-brain-icon { width: 44px; height: 40px; }
         }
     </style>
 </head>
@@ -137,9 +194,21 @@
                 <span>Privacy First — No Data Stored</span>
             </div> -->
             <div class="ds-hero-actions">
-                <a href="./chat.html" class="ds-btn ds-btn--solid">Start a Chat</a>
-                <!-- <a href="/llmms.html" class="ds-btn">Multi LLM Chat</a>
-                <a href="/privacyllm.html" class="ds-btn">Private LLM</a> -->
+                <div class="ds-project-action msbench-action">
+                    <a href="/modeldb/" class="ds-msbench-button" aria-label="Visit MSbench"><span class="ds-msbench-wordmark"><span class="ms">MS</span><span class="bench">bench</span></span></a>
+                    <p class="ds-project-note">A benchmark catalogue of results for many language models.</p>
+                </div>
+                <div class="ds-project-action chatucy-action">
+                    <a href="./chat.html" class="ds-btn ds-btn--solid ds-chatucy-button">
+                        <img class="ds-chatucy-brain-icon" src="/assets/chatucy-brain-mark.webp" alt="">
+                        <span>Start a Chat</span>
+                    </a>
+                    <p class="ds-project-note ds-chatucy-note">Private conversations powered by open-source AI models.</p>
+                </div>
+                <div class="ds-project-action myai-action">
+                    <a href="/myai/" class="ds-myai-button" aria-label="Visit myAI"><span class="ds-myai-wordmark">myAI</span></a>
+                    <p class="ds-project-note">Map your documents on-device and ask questions with source citations.</p>
+                </div>
             </div>
         </div>
     </section>
@@ -317,6 +386,34 @@
 
     <script src="../js/ds-theme.js"></script>
     <script src="../js/alpine-components/contact-form.js"></script>
+    <script>
+      (() => {
+        const brain = document.querySelector('.ds-chatucy-brain-icon');
+        if (!brain) return;
+
+        const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+        let frame = 0;
+        const updateBrainTilt = () => {
+          frame = 0;
+          if (reducedMotion.matches) {
+            brain.style.transform = 'none';
+            return;
+          }
+          const maxScroll = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
+          const progress = Math.max(0, Math.min(1, window.scrollY / maxScroll));
+          const yaw = -18 + progress * 36;
+          const tilt = 5 - progress * 10;
+          brain.style.transform = `perspective(120px) rotateY(${yaw}deg) rotateX(${tilt}deg)`;
+        };
+        const scheduleBrainUpdate = () => {
+          if (!frame) frame = window.requestAnimationFrame(updateBrainTilt);
+        };
+        window.addEventListener('scroll', scheduleBrainUpdate, { passive: true });
+        window.addEventListener('resize', scheduleBrainUpdate, { passive: true });
+        reducedMotion.addEventListener?.('change', scheduleBrainUpdate);
+        scheduleBrainUpdate();
+      })();
+    </script>
 
 </body>
 </html>
