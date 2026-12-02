@@ -31,3 +31,7 @@ desktop/app-dist/
 desktop/src-tauri/target/
 desktop/src-tauri/gen/
 desktop/agent-tools/target/
+
+# Notes for coding assistants, kept local
+CLAUDE.md
+AGENTS.md
