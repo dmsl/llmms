@@ -32,6 +32,9 @@ desktop/src-tauri/target/
 desktop/src-tauri/gen/
 desktop/agent-tools/target/
 
+# LLMMS Select: model files, about 100 MB
+backend/llmms_select/
+
 # Notes for coding assistants, kept local
 CLAUDE.md
 AGENTS.md

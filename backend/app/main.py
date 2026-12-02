@@ -142,6 +142,17 @@ except ImportError as e:
     logger.error(f"Failed to import essential API routers (new_chat): {str(e)}")
 
 
+# LLMMS Select for the peer-to-peer demo (backend/llmms_select, not kept in git).
+# The peers call it, and so do the peer pages in the browser, to show what Select picks.
+try:
+    from llmms_select.select_service import router as select_router
+
+    app.include_router(select_router)
+    logger.info("Successfully included the LLMMS Select router")
+except ImportError as e:
+    logger.warning(f"LLMMS Select is not available: {str(e)}")
+
+
 # Add global exception handler
 @app.exception_handler(Exception)
 async def global_exception_handler(request: Request, exc: Exception):
