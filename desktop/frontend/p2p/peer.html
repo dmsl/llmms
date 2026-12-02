@@ -1,0 +1,380 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Peer · LLMMS+</title>
+<link rel="icon" type="image/png" href="/img/chatucy_logo.png">
+<script src="/js/ds-theme.js"></script>
+<link href="/css/design-system.css" rel="stylesheet">
+<link href="/css/p2p.css?v=12011910" rel="stylesheet">
+</head>
+<body>
+<header class="ds-site-header">
+  <div class="ds-container ds-site-header-inner">
+    <a href="/" class="ds-site-logo">ChatUCY</a>
+    <nav class="ds-site-nav" aria-label="Primary">
+      <a href="/" class="ds-link">Home</a>
+      <a href="/chat.html" class="ds-link">Chat</a>
+      <a href="../" class="ds-link active">Network</a>
+      <a href="/privacy.html" class="ds-link">Privacy</a>
+    </nav>
+    <div class="ds-theme-toggle" role="group" aria-label="Theme">
+      <div class="ds-theme-toggle-buttons">
+        <button type="button" data-theme-toggle="light">Light</button>
+        <button type="button" data-theme-toggle="dark">Dark</button>
+      </div>
+    </div>
+    <details class="ds-mobile-nav">
+      <summary>Menu</summary>
+      <nav aria-label="Mobile">
+        <a href="/" class="ds-link">Home</a>
+        <a href="/chat.html" class="ds-link">Chat</a>
+        <a href="../" class="ds-link active">Network</a>
+        <a href="/privacy.html" class="ds-link">Privacy</a>
+      </nav>
+    </details>
+  </div>
+</header>
+<main class="ds-container p2p-wrap">
+  <div class="p2p-head">
+    <a href="../">← Network overview</a>
+    <h1 id="title">Peer</h1>
+    <p class="p2p-sub">You act as this peer. <span id="who"></span></p>
+  </div>
+
+  <div class="p2p-columns">
+    <div class="p2p-stack">
+      <section class="ds-panel ds-panel--elevated p2p-panel">
+        <div class="p2p-title"><h2>Ask the network</h2></div>
+        <textarea id="prompt" rows="3" maxlength="4000" aria-label="Question">Write a Python function that reverses a list.</textarea>
+        <div class="p2p-row"><button type="button" id="go" class="ds-btn ds-btn--solid">Run</button><button type="button" id="show-select" class="ds-btn">Show Select</button><span class="p2p-sub" id="working" role="status"></span></div>
+        <div id="answer" class="p2p-step"></div>
+        <div id="lookup" class="p2p-step"></div>
+      </section>
+
+      <section class="ds-panel p2p-panel">
+        <div class="p2p-title"><h2>Kademlia search</h2><span class="ds-chip p2p-tag p2p-tag--real">real UDP messages</span></div>
+        <div class="p2p-row"><input id="target" placeholder="peer42, a hex ID, any text, or a model name" aria-label="Search target"><button type="button" id="find" class="ds-btn">Search</button><button type="button" id="find-model" class="ds-btn">Find model</button></div>
+        <div id="found" class="p2p-step"></div>
+      </section>
+    </div>
+
+    <aside class="p2p-stack">
+      <section class="ds-panel p2p-panel">
+        <div class="p2p-title"><h2>Models I hold</h2><span class="ds-chip p2p-tag p2p-tag--sim">which: simulated</span></div>
+        <div id="mine"></div>
+      </section>
+
+      <section class="ds-panel p2p-panel">
+        <div class="p2p-title"><h2>My routing table</h2><span class="ds-chip p2p-tag p2p-tag--real">real Kademlia</span></div>
+        <div class="p2p-note" id="table-note"></div>
+        <div id="buckets"></div>
+      </section>
+    </aside>
+  </div>
+</main>
+
+<dialog id="select-modal" class="p2p-modal" aria-label="LLMMS Select">
+  <blockquote id="question"></blockquote>
+  <p class="p2p-sub" id="select-status" role="status"></p>
+  <div id="select"></div>
+  <div class="p2p-row"><button type="button" id="proceed" class="ds-btn ds-btn--solid">Proceed</button></div>
+</dialog>
+<footer class="ds-footer">
+  <div class="ds-container ds-footer-inner">
+    <span>LLMMS+ demo · University of Cyprus</span>
+    <a href="/terms.html">Terms</a>
+  </div>
+</footer>
+<script src="/js/p2p-lookup.js?v=12011910"></script>
+<script>
+const $ = id => document.getElementById(id);
+// Everything from the network or a model is shown as text, never as HTML.
+const el = (tag, text, cls) => { const e = document.createElement(tag); if (text !== undefined) e.textContent = text; if (cls) e.className = cls; return e; };
+const add = (parent, ...kids) => { parent.append(...kids); return parent; };
+const table = (heads, rows) => add(el('table'),
+  add(el('thead'), add(el('tr'), ...heads.map(h => el('th', h)))),
+  add(el('tbody'), ...rows.map(r => add(el('tr'), ...r.map(c => c instanceof Node ? add(el('td'), c) : el('td', c))))));
+const title = (text, label, kind, tag = 'h3') => add(el(tag, text), el('span', label, 'ds-chip p2p-tag' + (kind ? ' p2p-tag--' + kind : '')));
+const wide = (heads, rows) => add(el('div', undefined, 'p2p-table'), table(heads, rows));
+const note = text => el('div', text, 'p2p-note');
+const link = n => { const a = el('a', 'peer' + n, 'p2p-peer'); a.href = `../peer${n}/`; return a; };
+
+async function call(path, body) {
+  const r = await fetch(path, body ? {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)} : {});
+  if (!r.ok) {
+    let why = r.statusText;
+    try { why = (await r.json()).detail; } catch {}
+    throw new Error(typeof why === 'string' ? why : `request failed (${r.status})`);
+  }
+  return r.json();
+}
+
+// One row per contact, under the k-bucket that holds it. A peer that has not been
+// restarted does not say its buckets yet: then contacts are grouped by XOR distance.
+function showRoutingTable(me) {
+  const byBucket = me.contacts.every(c => c.bucket !== undefined);
+  const groups = new Map();
+  me.contacts.forEach(c => {
+    const key = byBucket ? c.bucket : c.distance_bits;
+    groups.set(key, [...(groups.get(key) || []), c]);
+  });
+  const body = el('tbody');
+  [...groups.keys()].sort((a, b) => a - b).forEach((key, i) => {
+    const entries = groups.get(key).sort((a, b) => a.peer - b.peer);
+    const name = byBucket
+      ? `Bucket ${i + 1} · IDs starting ${entries[0].prefix || '(any)'} · ${entries.length} of ${me.k}`
+      : `XOR distance of ${key} bits · ${entries.length}`;
+    const head = el('th', name);
+    head.colSpan = 4;
+    body.append(add(el('tr', undefined, 'p2p-bucket-row'), head));
+    entries.forEach(c => body.append(add(el('tr'), add(el('td'), link(c.peer)), add(el('td'), el('code', c.id.slice(0, 8))),
+      el('td', c.distance_bits), el('td', 8468 + c.peer))));
+  });
+  $('table-note').textContent = `${me.contacts.length} contacts, k = ${me.k}, α = ${me.alpha}. All on 127.0.0.1.`;
+  const head = add(el('thead'), add(el('tr'), ...['Peer', 'Node ID', 'Distance', 'UDP port'].map(h => el('th', h))));
+  const scrolled = $('buckets').firstElementChild?.scrollTop || 0;
+  const wrap = add(el('div', undefined, 'p2p-table p2p-routing'), add(el('table'), head, body));
+  $('buckets').replaceChildren(wrap);
+  wrap.scrollTop = scrolled;
+}
+
+async function refresh() {
+  try {
+    const me = await call('api/peers');
+    $('title').textContent = `peer${me.peer}`;
+    myNumber = me.peer;
+    document.title = `peer${me.peer} · LLMMS+`;
+    $('who').replaceChildren('ID ', el('code', me.id), ` · pretend hardware: ${me.memory_gb} GB memory, speed class ${me.speed}`);
+    $('mine').replaceChildren(...me.models.map(m => add(el('div', undefined, 'p2p-model'),
+      el('strong', m.model), el('span', m.state, m.state === 'SEEDER' ? 'ds-chip' : 'ds-chip ds-chip--accent'), el('code', `id(m) ${m.key.slice(0, 16)}…`))));
+    showRoutingTable(me);
+  } catch (e) { $('who').textContent = 'This peer does not answer: ' + e.message; }
+}
+
+// A search can ask many peers: show the summary, open it for each round.
+function rounds(list) {
+  const steps = list.flatMap((step, i) => step.map(s => [i + 1, link(s.peer), s.distance_bits, !s.answered ? 'no answer' : s.value ? 'the list' : s.returned, s.new.join(', ') || '–']));
+  const silent = list.flat().filter(s => !s.answered).length;
+  return add(el('details'),
+    el('summary', `${list.length} rounds, ${steps.length} peers asked${silent ? `, ${silent} did not answer` : ''} (show each round)`),
+    wide(['Round', 'Asked', 'Distance (bits)', 'Returned', 'New to me'], steps));
+}
+
+function showSelect(s) {
+  const box = $('select');
+  box.replaceChildren(title('1. LLMMS Select', 'real; runs in the ChatUCY backend', 'real'));
+  const percent = weight => weight >= 0.001 ? (100 * weight).toFixed(1) + '%' : 'under 0.1%';
+  const best = s.shortlist[0];
+  const verdict = el('div', undefined, 'p2p-verdict');
+  if (best) {
+    verdict.append(el('span', 'Use this model', 'ds-meta'), el('strong', best.model),
+      el('span', `Best of ${s.offered} models with benchmark evidence in ModelDB.`));
+  } else verdict.append(el('strong', 'No model has enough evidence for this question.'));
+  box.append(verdict, el('h4', 'What your question needs'),
+    wide(['Capability', 'How much', ''], s.capabilities.map(c => {
+      const bar = el('span', '', 'p2p-bar'); bar.style.width = Math.max(2, 160 * c.weight) + 'px';
+      return [c.name.replaceAll('_', ' '), percent(c.weight), bar];
+    })));
+  if (best) box.append(el('h4', 'Models ranked from ModelDB'),
+    wide(['#', 'Model', 'Score', 'Match', 'Coverage'], s.shortlist.map((m, i) => [i + 1, m.model, m.score.toFixed(3), m.match.toFixed(3), m.coverage.toFixed(2)])),
+    note(`Match: the model's ModelDB scores on those capabilities. Coverage: how much of what you need ModelDB has measured for it. Score: ${Math.round(100 * (1 - s.size_preference))}% match and ${Math.round(100 * s.size_preference)}% preference for a smaller model.`));
+  if (s.without_evidence.length) box.append(note('No ModelDB evidence, so never selected: ' + s.without_evidence.join(', ')));
+}
+
+function detailsOf(l) {
+  const box = add(el('details', undefined, 'p2p-lookup'), el('summary', 'Details: every message and number'));
+  box.append(title('Phase 1: discover', 'real Kademlia over UDP', 'real', 'h4'),
+    add(el('div'), 'id(m) = ', el('code', l.key)),
+    rounds(l.discover.rounds),
+    note(`FIND_VALUE: the list came from ${l.discover.records_from.map(n => 'peer' + n).join(', ') || 'nobody'}. ${l.discover.holders.length} holders:`),
+    wide(['Holder', 'State in record', 'Memory', 'Speed class', 'Expires in'], l.discover.holders.map(h => [link(h.peer), h.state, h.memory_gb + ' GB', h.speed, h.expires_in + ' s'])));
+  box.append(title('Phase 2: check peers', 'real messages, simulated states', 'real', 'h4'),
+    add(el('div', undefined, 'p2p-peers'), ...l.check.map(h => el('span', `peer${h.peer}: ${h.state}`, 'p2p-peer'))));
+  box.append(title('Phase 3: place', 'plan only, not run; pretend hardware', 'sim', 'h4'));
+  if (l.plan && l.plan.stages.length) {
+    const bar = el('div', undefined, 'p2p-layers');
+    l.plan.stages.forEach(s => {
+      const part = el('div', `peer${s.peer}: layers ${s.from}–${s.to - 1}`);
+      part.style.flex = String(s.to - s.from); bar.append(part);
+    });
+    box.append(note(`${l.plan.size_gb} GB, ${l.plan.layers} layers, ${l.plan.stages.length === 1 ? 'whole on one peer' : 'split across ' + l.plan.stages.length + ' peers'}.`), bar);
+  } else box.append(el('div', 'No placement fits, so this model is left out.', 'p2p-error'));
+  box.append(title('Phase 4: endpoint', 'real', 'real', 'h4'));
+  if (l.endpoint) {
+    box.append(add(el('div'), el('code', l.endpoint.path)));
+    if (l.endpoint.why) box.append(note(`peer${l.endpoint.peer}: ${l.endpoint.why}`));
+    if (l.plan.stages.length > 1) box.append(note('In this demo Ollama runs the whole model behind this endpoint.'));
+  } else box.append(el('div', 'No endpoint.', 'p2p-error'));
+  return box;
+}
+
+let myNumber = 0;
+
+const viewOf = l => lookupView(l, { me: myNumber, details: detailsOf(l) });
+
+// The model that runs gets the picture; the other candidates stay closed.
+function showLookup(l, label, closed) {
+  if (!$('lookup').children.length) $('lookup').append(el('h3', '2. LLMMS Lookup'), note(`For your question: “${shownFor}”`));
+  const view = viewOf(l);
+  if (closed) {
+    $('lookup').append(add(el('details', undefined, 'p2p-lookup'), el('summary', `${l.model} · ${label}, not run`), view.node));
+    view.run('Not run: another model answered.');
+  } else {
+    $('lookup').append(el('h4', `${l.model} · ${label}`, 'p2p-model-name'), view.node);
+    view.play();
+  }
+  return view;
+}
+
+function showAnswer(r) {
+  $('answer').append(title(`Answer from ${r.model}`, 'real, from Ollama', 'real'),
+    note(`Served by peer${r.served_by} · ${r.usage.prompt_tokens} tokens in, ${r.usage.completion_tokens} out`),
+    el('pre', r.choices[0].message.content || '(empty answer)'));
+}
+
+// The peer runs Select, Lookup and the call, and sends one line per finished step.
+$('go').onclick = async () => {
+  const prompt = $('prompt').value.trim();
+  if (!prompt) return;
+  $('go').disabled = true;
+  ['select', 'lookup', 'answer'].forEach(i => $(i).replaceChildren());
+  $('question').textContent = prompt;
+  $('select-status').textContent = 'Select is reading the question…';
+  $('proceed').disabled = true;
+  shownFor = prompt;
+  waiting = '';
+  if (!quiet) $('select-modal').showModal();
+  quiet = false;
+  const others = [];
+  let answeredBy = '', problem = '', current = null;
+  const handle = e => {
+    if (e.step === 'working') {
+      $('working').textContent = e.text;
+      const peer = e.peer || (e.text.startsWith('Waiting') && e.text.match(/\d+/)?.[0]);
+      if (peer) current?.run(`Running on peer${peer}…`);
+    }
+    else if (e.step === 'select') {
+      showSelect(e);
+      $('select-status').textContent = '';
+      $('proceed').disabled = false;
+    }
+    else if (e.step === 'lookup') {
+      const view = showLookup(e, `shortlist #${e.rank}`, Boolean(answeredBy));
+      if (!answeredBy) current = view;
+      if (e.endpoint) others.push(e);
+    } else if (e.step === 'answer') {
+      current?.run(`peer${e.served_by} answered${e.seconds ? ` in ${e.seconds} s` : ''}. The answer is above.`, 'done');
+      showAnswer(e);
+      answeredBy = e.model;
+      refresh();
+    }
+    else if (e.step === 'failed') current?.run(`${e.peer ? 'peer' + e.peer : e.model} failed. Trying another.`, 'error');
+    if (e.step === 'failed') $('answer').append(el('div', `${e.model}${e.peer ? ' on peer' + e.peer : ''}: ${e.text}`, 'p2p-error'));
+    else if (e.step === 'error') problem = e.text;
+  };
+  try {
+    const r = await fetch('api/query', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({prompt})});
+    if (!r.ok) throw new Error(`request failed (${r.status})`);
+    const reader = r.body.getReader(), decoder = new TextDecoder();
+    let rest = '';
+    for (;;) {
+      const {value, done} = await reader.read();
+      if (done) break;
+      rest += decoder.decode(value, {stream: true});
+      const lines = rest.split('\n');
+      rest = lines.pop();
+      lines.filter(Boolean).forEach(l => handle(JSON.parse(l)));
+    }
+  } catch (e) { problem = e.message; }
+  $('working').replaceChildren(el('span', problem, 'p2p-error'));
+  if (!$('select').children.length) {      // Select itself failed: say so in the modal
+    $('select-status').textContent = problem;
+    $('proceed').disabled = false;
+  }
+  const more = others.filter(l => l.model !== answeredBy);
+  if (more.length && answeredBy) {
+    const row = el('div', undefined, 'p2p-row');
+    row.append(el('span', 'Also ask:', 'ds-meta'), ...more.map(l => {
+      const b = el('button', l.model, 'ds-btn');
+      b.onclick = async () => {
+        b.disabled = true;
+        try { showAnswer(await call('api/ask', {prompt, model: l.model, peer: l.endpoint.peer})); refresh(); }
+        catch (err) { $('answer').append(el('div', `${l.model}: ${err.message}`, 'p2p-error')); }
+      };
+      return b;
+    }));
+    $('answer').append(row);
+  }
+  $('go').disabled = false;
+};
+
+let shownFor = '';      // the question the Select results belong to
+let waiting = '';       // a question Select has answered but the network has not been asked
+let quiet = false;      // run without opening the modal again
+
+// Select runs in the ChatUCY backend, not in the peers: ask it directly.
+$('show-select').onclick = async () => {
+  const prompt = $('prompt').value.trim();
+  $('select-modal').showModal();
+  if (!prompt || $('go').disabled || (prompt === shownFor && $('select').children.length)) return;
+  shownFor = prompt;
+  waiting = '';
+  $('question').textContent = prompt;
+  ['select', 'lookup', 'answer', 'working'].forEach(i => $(i).replaceChildren());
+  $('select-status').textContent = 'Select is reading the question…';
+  $('proceed').disabled = true;
+  try {
+    const chosen = await call('/api/select', {prompt});
+    if (shownFor !== prompt) return;
+    showSelect(chosen);
+    $('select-status').textContent = '';
+    waiting = prompt;
+  } catch (e) {
+    $('select-status').textContent = 'Select did not answer: ' + e.message;
+    shownFor = '';
+  }
+  $('proceed').disabled = false;
+};
+
+// Proceed goes on to the network: Lookup and the answer.
+$('proceed').onclick = () => {
+  $('select-modal').close();
+  if (waiting && waiting === $('prompt').value.trim() && !$('go').disabled) {
+    quiet = true;
+    $('go').click();
+  }
+};
+
+// Find a model by its id(m): the search rounds, its holders and their states. Loads nothing.
+$('find-model').onclick = async () => {
+  const model = $('target').value.trim();
+  if (!model) return;
+  $('found').textContent = 'Searching…';
+  try {
+    const l = await call('api/lookup?model=' + encodeURIComponent(model));
+    const view = viewOf(l);
+    view.run('Only looked up: nothing was run.');
+    $('found').replaceChildren(view.node);
+    view.play();
+  } catch (e) { $('found').replaceChildren(el('div', e.message, 'p2p-error')); }
+};
+
+$('find').onclick = async () => {
+  const target = $('target').value.trim();
+  if (!target) return;
+  $('found').textContent = 'Searching…';
+  try {
+    const r = await call('api/find?target=' + encodeURIComponent(target));
+    $('found').replaceChildren(add(el('div'), 'Target ', el('code', r.target)), rounds(r.rounds),
+      note(`${r.closest.length} closest peers:`), add(el('div', undefined, 'p2p-peers'), ...r.closest.map(c => link(c.peer))));
+  } catch (e) { $('found').replaceChildren(el('div', e.message, 'p2p-error')); }
+};
+$('target').onkeydown = e => { if (e.key === 'Enter') $('find').click(); };
+
+refresh();
+setInterval(refresh, 15000);
+</script>
+</body>
+</html>
