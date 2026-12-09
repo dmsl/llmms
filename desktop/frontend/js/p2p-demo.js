@@ -45,7 +45,7 @@
             .filter(m => (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string'
                 && m.content.trim() && !m.content.startsWith('Error:') && !m.tool_calls)
             .slice(-6)
-            .map(m => ({ role: m.role, content: m.content.slice(0, 8000) }));
+            .map(m => ({ role: m.role, content: m.content }));
     }
 
     // Auto: the peer runs Select, Lookup and the call, and sends one line per finished step.
@@ -78,12 +78,12 @@
         return { ...await response.json(), model, served_by: lookup.endpoint.peer };
     }
 
-    // The typed question goes to the network (a peer takes up to 4000 characters) with the last
-    // few turns: Select reads only the question. No tools, files or document passages.
+    // The typed question goes to the network with the last few turns; Select reads only the
+    // question. No tools, files or document passages.
     // Same arguments and result as askAgent, so chat-app.js can call either.
     async function ask(prompt, tools, model, history, file, sessionId, mode, handlers) {
         const emit = event => handlers?.onEvent?.(event);
-        prompt = (handlers?.typedQuestion || prompt).slice(0, 4000);
+        prompt = handlers?.typedQuestion || prompt;
         const answer = model === 'auto'
             ? await auto(prompt, earlier(history), emit, handlers?.abortSignal)
             : await chosen(model, prompt, earlier(history), handlers?.abortSignal);
