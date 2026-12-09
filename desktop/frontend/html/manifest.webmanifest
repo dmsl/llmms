@@ -2,7 +2,7 @@
   "name": "Chat UCY",
   "short_name": "ChatUCY",
   "description": "Chat UCY AI assistant",
-  "start_url": "/chat.html",
+  "start_url": "/",
   "scope": "/",
   "display": "standalone",
   "orientation": "portrait",

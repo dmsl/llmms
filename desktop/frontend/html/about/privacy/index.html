@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Privacy Policy — ChatUCY</title>
+<link rel="apple-touch-icon" href="/img/ios-icons/touch-icon-iphone.png">
+<link rel="icon" type="image/png" href="/img/logo.png">
+<script>try { var t = localStorage.getItem('chatucy-theme'); document.documentElement.dataset.theme = t === 'dark' ? 'dark' : 'light'; } catch (e) {}</script>
+<link rel="stylesheet" href="/about/about.css?v=12092035">
+</head>
+<body id="page-top">
+<nav class="top">
+  <div class="wrap">
+    <a class="brand" href="/about/"><img src="/assets/chatucy-brain-mark.webp" alt="">ChatUCY</a>
+    <ul>
+      <li><a href="/">Home</a></li>
+      <li><a href="/about/#how-works">How it works</a></li>
+      <li><a href="/about/#demo">Demo</a></li>
+      <li><a href="/about/">About</a></li>
+      <li><a href="/about/publications/">Research</a></li>
+      <li><a href="/about/#team">Team</a></li>
+      <li><a href="/about/#contact">Contact</a></li>
+    </ul>
+    <div class="theme" role="group" aria-label="Theme">
+      <button type="button" data-theme-toggle="light">Light</button>
+      <button type="button" data-theme-toggle="dark">Dark</button>
+    </div>
+    <button type="button" class="menu-button" id="menu-button" aria-expanded="false" aria-controls="menu-panel" aria-label="Menu"><span></span><span></span><span></span></button>
+  </div>
+  <div class="menu-panel" id="menu-panel" hidden>
+        <a href="/">Home</a>
+        <a href="/about/#how-works">How it works</a>
+        <a href="/about/#demo">Demo</a>
+        <a href="/about/">About</a>
+        <a href="/about/publications/">Research</a>
+        <a href="/about/#team">Team</a>
+        <a href="/about/#contact">Contact</a>
+  </div>
+</nav>
+
+<header class="page-head">
+  <div class="wrap">
+    <h1>Privacy Policy</h1>
+    <p>How ChatUCY handles your data, and why we collect almost none of it.</p>
+  </div>
+</header>
+
+<main class="doc">
+<h2><span>01</span>Introduction</h2>
+<p>At ChatUCY, we are committed to protecting your privacy. This policy explains how we collect, use, and safeguard information during your use of our platform.</p>
+<h2><span>02</span>Data Collection</h2>
+<p>ChatUCY does not collect or store your personal data or chat history. All interactions occur in real-time and are not logged or saved by the system.</p>
+<h2><span>03</span>Use of Open-Source Models</h2>
+<p>Our platform uses open-source AI models to provide chat functionality. These models run on our university's infrastructure and are not shared with third-party providers.</p>
+<h2><span>04</span>Security</h2>
+<p>Although we do not store user data, our platform implements industry-standard security measures to ensure a safe browsing experience.</p>
+<h2><span>05</span>Peer2Peer</h2>
+<div class="note-box">Peer2Peer is off until you switch it on in the chat. When it is on, your message, the earlier messages of the chat and anything sent with it, such as passages from your documents, web search results and tool results, go to the devices of the LLMMS+ network that answer you. Our nodes do not store your messages or your chat history. Nodes run by other people are not under our control, and a modified node could keep what it receives, so do not use Peer2Peer for anything you would not want others to read.</div>
+<h2><span>06</span>Your Rights</h2>
+<p>As we do not retain any user data, you are assured of complete privacy during your session. If you have any concerns or questions, please contact us at <a href="mailto:dmsl@cs.ucy.ac.cy">dmsl@cs.ucy.ac.cy</a>.</p>
+<h2><span>07</span>Contact</h2>
+<p>Questions about this privacy policy? Write to <a href="mailto:dmsl@cs.ucy.ac.cy">dmsl@cs.ucy.ac.cy</a>.</p>
+
+</main>
+
+<footer class="site">
+  <div class="wrap">
+    <div class="cols">
+      <div>
+        <h3>Location</h3>
+        Data Management Systems Laboratory<br>
+        Department of Computer Science<br>
+        University of Cyprus<br>
+        P.O. Box 20537<br>
+        1678 Nicosia, CYPRUS<br>
+        <a href="tel:+35722892755">+357-22-892755</a>
+      </div>
+      <div>
+        <h3>Around the web</h3>
+        <a href="/modeldb/">MSbench</a><br>
+        <a href="/myai/">myAI</a><br>
+        <a href="http://dmsl.cs.ucy.ac.cy/">DMSL</a><br>
+        <a href="https://www.cs.ucy.ac.cy/">Department of Computer Science</a>
+      </div>
+      <div>
+        <h3>About ChatUCY</h3>
+        An AI-powered assistant built on open-source models. Private by design: no data, no logs.
+      </div>
+    </div>
+    <div class="legal">[ <a href="/about/terms/">Terms</a> | <a href="/about/privacy/">Privacy</a> ] · Copyright © 2026 Data Management Systems Laboratory, University of Cyprus</div>
+  </div>
+</footer>
+
+<script>
+  // The phone menu: opens under the bar, closes when a link, the page or Escape is tapped.
+  (() => {
+    const button = document.getElementById('menu-button');
+    const panel = document.getElementById('menu-panel');
+    const set = open => { panel.hidden = !open; button.setAttribute('aria-expanded', open); };
+    let openedAt = 0;
+    button.addEventListener('click', () => { openedAt = window.scrollY; set(panel.hidden); });
+    panel.addEventListener('click', event => { if (event.target.closest('a')) set(false); });
+    document.addEventListener('click', event => { if (!event.target.closest('nav.top')) set(false); });
+    document.addEventListener('keydown', event => { if (event.key === 'Escape') set(false); });
+    // Opening the menu can nudge the page a few pixels on a phone; only real scrolling closes it.
+    window.addEventListener('scroll', () => { if (Math.abs(window.scrollY - openedAt) > 60) set(false); }, { passive: true });
+    window.addEventListener('resize', () => set(false));
+  })();
+</script>
+<script src="/js/ds-theme.js?v=12092035"></script>
+</body>
+</html>

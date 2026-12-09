@@ -1,2 +1,12 @@
-# The home page is at /. Send the old address there.
-Redirect 302 /home.html /
+# The chat is the main service at /, the landing page is at /about/.
+DirectoryIndex chat.html index.html index.php
+
+# The old addresses go to the new ones. Only for what the visitor typed:
+# the internal lookup of the directory index also asks for chat.html.
+RewriteEngine On
+RewriteCond %{THE_REQUEST} \s/(chat|home)\.html[\s?]
+RewriteRule ^ / [R=302,L]
+
+# The old addresses of the legal pages.
+Redirect 301 /privacy.html /about/privacy/
+Redirect 301 /terms.html /about/terms/

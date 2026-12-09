@@ -225,21 +225,33 @@ a {
   transition: background 0.18s ease, border-color 0.18s ease, color 0.18s ease;
   text-decoration: none;
 }
-.ds-btn:hover,
 .ds-btn:focus-visible {
   border-color: var(--accent);
   color: var(--accent);
+}
+/* Only where a pointer can hover: on a touch screen :hover stays after a tap and looks like a pressed state. */
+@media (hover: hover) {
+  .ds-btn:hover {
+    border-color: var(--accent);
+    color: var(--accent);
+  }
 }
 .ds-btn--solid {
   border-color: var(--accent);
   background: var(--accent);
   color: #fff;
 }
-.ds-btn--solid:hover,
 .ds-btn--solid:focus-visible {
   background: color-mix(in srgb, var(--accent) 82%, #000);
   border-color: color-mix(in srgb, var(--accent) 82%, #000);
   color: #fff;
+}
+@media (hover: hover) {
+  .ds-btn--solid:hover {
+    background: color-mix(in srgb, var(--accent) 82%, #000);
+    border-color: color-mix(in srgb, var(--accent) 82%, #000);
+    color: #fff;
+  }
 }
 
 /* ─── Panels ─── */
@@ -495,10 +507,15 @@ a {
   transition: border-color 0.18s ease, color 0.18s ease;
   font-size: 0.85rem;
 }
-.ds-icon-btn:hover,
 .ds-icon-btn:focus-visible {
   border-color: var(--accent);
   color: var(--accent);
+}
+@media (hover: hover) {
+  .ds-icon-btn:hover {
+    border-color: var(--accent);
+    color: var(--accent);
+  }
 }
 
 /* ─── Dropdown menu ─── */
@@ -790,5 +807,35 @@ a {
     animation: none !important;
     transition: none !important;
     scroll-behavior: auto !important;
+  }
+}
+
+/* Touch screens (iPhone, iPad, Android).
+   touch-action: manipulation keeps pinch zoom but turns off double-tap zoom, so a quick second
+   tap on a button is another tap, not a zoom. iOS zooms into any field below 16px when it is
+   focused, so fields are 16px; a smaller size set in a page or inline style is overridden. */
+html, body, a, button, summary, label, select, textarea,
+input, [role="button"], [role="tab"], [role="menuitem"] {
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* iPhone Safari sends no click when a tap lands on something that is not clickable, so "click outside"
+   (menus, dialogs, the sidebar) never fires. With cursor: pointer every element counts as clickable.
+   Only where nothing can hover, so the mouse cursor on a desktop is not changed. */
+@media (hover: none) {
+  body {
+    cursor: pointer;
+  }
+  input, textarea, select {
+    cursor: text;
+  }
+}
+
+@media (pointer: coarse) {
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not(.keep-size),
+  select,
+  textarea {
+    font-size: 16px !important;
   }
 }
