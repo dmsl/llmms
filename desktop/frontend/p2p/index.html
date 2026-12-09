@@ -2,12 +2,15 @@
 <html lang="en" data-theme="light">
 <head>
 <meta charset="utf-8">
+    <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
+    <meta http-equiv="Pragma" content="no-cache">
+    <meta http-equiv="Expires" content="0">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>LLMMS+ network · ChatUCY</title>
 <link rel="icon" type="image/png" href="/img/chatucy_logo.png">
-<script src="/js/ds-theme.js"></script>
-<link href="/css/design-system.css" rel="stylesheet">
-<link href="/css/p2p.css?v=12011914" rel="stylesheet">
+<script src="/js/ds-theme.js?v=12091422"></script>
+<link href="/css/design-system.css?v=12091422" rel="stylesheet">
+<link href="/css/p2p.css?v=12091422" rel="stylesheet">
 </head>
 <body>
 <header class="ds-site-header">
@@ -39,25 +42,40 @@
 <main class="ds-container p2p-wrap">
   <div class="p2p-head">
     <h1>LLMMS+ network</h1>
-    <p class="p2p-sub">You have <strong>not joined</strong>. Pick any peer to enter the network as that peer and ask it a question.</p>
-    <div class="p2p-row"><a class="ds-btn ds-btn--solid" href="peer1/">Join as peer1, the seed</a></div>
+    <p class="p2p-sub">A demo of a network where every peer shares its models. Join as a peer, find other peers and models with a Kademlia search, and ask the network a question.</p>
+    <div class="p2p-row">
+      <a class="ds-btn ds-btn--solid" href="peer1/">Join as peer1, the seed</a>
+      <a class="ds-btn" href="#pick" onclick="$('pick').open = true">Pick another peer</a>
+      <span class="p2p-sub">You have <strong>not joined</strong> yet.</span>
+    </div>
   </div>
 
-  <div class="p2p-stats">
-    <div class="ds-panel p2p-stat"><strong id="count">…</strong><span class="ds-meta">Peers answering</span></div>
-    <div class="ds-panel p2p-stat"><strong id="model-count">…</strong><span class="ds-meta">Models</span></div>
-    <div class="ds-panel p2p-stat"><strong id="ready">…</strong><span class="ds-meta">Ready copies</span></div>
-    <div class="ds-panel p2p-stat"><strong id="busy">…</strong><span class="ds-meta">Busy copies</span></div>
+  <section class="p2p-intro" aria-label="How the demo works">
+    <ol class="p2p-intro-steps">
+      <li><strong>Join</strong> Pick any peer. It learns about the others from the seed, the only address a new peer needs, and builds its routing table.</li>
+      <li><strong>Search</strong> Look up a peer, an ID or a model. The peer asks closer and closer peers, round by round, and you can see every round.</li>
+      <li><strong>Ask</strong> Send a question. The network finds the peers that hold a suitable model and the answer comes back.</li>
+    </ol>
+  </section>
+
+  <div class="ds-panel p2p-slim">
+    <div class="p2p-stat"><strong id="count">…</strong><span class="ds-meta">Peers online</span></div>
+    <div class="p2p-stat"><strong id="model-count">…</strong><span class="ds-meta">Models</span></div>
+    <div class="p2p-stat"><strong id="ready">…</strong><span class="ds-meta" title="Copies of a model that are loaded and free to answer">Copies ready</span></div>
+    <div class="p2p-stat"><strong id="busy">…</strong><span class="ds-meta" title="Copies of a model that are answering a question now">Copies busy</span></div>
   </div>
 
   <section class="ds-panel p2p-panel">
-    <div class="p2p-title"><h2>Peers found</h2><span class="ds-meta" id="progress"></span></div>
-    <p class="p2p-sub">Hover over a peer to see the models it hosts and their state. Click to join as that peer.</p>
-    <div class="p2p-grid" id="peers" style="margin-top:var(--space-3)"></div>
-    <p class="p2p-note">Found by the seed (outlined), the only address a new peer needs. It asks each peer it hears of for its
-      routing table. This view of the whole network is only for the demo: no real peer has it.
-      Which peer holds which model is simulated: all peers share one machine and one Ollama.</p>
+    <div class="p2p-title"><h2>Models on the network</h2></div>
+    <p class="p2p-sub"><strong>Ready</strong> has the model loaded and free. <strong>Seeder</strong> holds it but has not loaded it. <strong>Busy</strong> is answering now.</p>
+    <div class="p2p-models" id="models" style="margin-top:var(--space-3)"><span class="p2p-sub">Asking the network…</span></div>
   </section>
+
+  <details class="ds-panel p2p-panel p2p-pick" id="pick" style="margin-top:var(--space-5)">
+    <summary><h2>Pick a peer to join as</h2><span class="ds-meta" id="progress"></span></summary>
+    <p class="p2p-sub">Hover over a peer (or focus it) to see the models it hosts and their state. Click to join as that peer. The seed, outlined, is the peer the others were found through.</p>
+    <div class="p2p-grid" id="peers" style="margin-top:var(--space-3)"></div>
+  </details>
   <div class="p2p-card" id="card" role="tooltip" hidden></div>
 </main>
 <footer class="ds-footer">
@@ -86,10 +104,27 @@ function show(net) {
       return x;
     }));
   }
+  showModels(net.models);
   const rows = Object.values(net.models);
   $('model-count').textContent = rows.length;
   $('ready').textContent = rows.reduce((sum, r) => sum + r.READY, 0);
   $('busy').textContent = rows.reduce((sum, r) => sum + r.BUSY, 0);
+}
+
+// One line per model: how many peers hold it and in which state.
+function showModels(models) {
+  const list = Object.entries(models).sort((a, b) => b[1].holders - a[1].holders || a[0].localeCompare(b[0]));
+  $('models').replaceChildren(...list.map(([name, m]) => {
+    const row = el('div', undefined, 'p2p-model-row');
+    row.title = `${m.holders} ${m.holders === 1 ? 'peer holds' : 'peers hold'} ${name}`;
+    row.append(el('strong', name), el('span', `${m.holders} peers`, 'p2p-sub'));
+    const states = el('span', undefined, 'p2p-model-states');
+    for (const state of ['READY', 'BUSY', 'SEEDER']) {
+      if (m[state]) states.append(el('span', `${m[state]} ${state.toLowerCase()}`, 'p2p-card-state ' + state.toLowerCase()));
+    }
+    row.append(states);
+    return row;
+  }));
 }
 
 let shown = '', hovered = 0;
@@ -122,7 +157,7 @@ async function describe(box, n) {
       const row = el('div', undefined, 'p2p-card-row');
       row.append(el('span', m.model), el('span', m.state, 'p2p-card-state ' + m.state.toLowerCase()));
       return row;
-    }), el('div', `${peer.memory_gb} GB memory, speed class ${peer.speed} (pretend)`, 'p2p-note'));
+    }), el('div', `${peer.memory_gb} GB memory, speed class ${peer.speed}`, 'p2p-note'));
   } catch {
     if (hovered !== n) return;
     card.replaceChildren(el('strong', `peer${n}`), el('div', 'Does not answer.', 'p2p-error'));

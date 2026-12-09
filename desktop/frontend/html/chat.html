@@ -2,6 +2,9 @@
 <html lang="en" data-theme="light">
 <head>
     <meta charset="UTF-8">
+    <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
+    <meta http-equiv="Pragma" content="no-cache">
+    <meta http-equiv="Expires" content="0">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <meta name="mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-capable" content="yes">
@@ -22,10 +25,10 @@
     </script>
 
     <!-- Design System -->
-    <link href="../css/design-system.css" rel="stylesheet">
+    <link href="../css/design-system.css?v=12091422" rel="stylesheet">
 
     <!-- Tailwind CSS - Local compiled version -->
-    <link href="../dist/output.css" rel="stylesheet">
+    <link href="../dist/output.css?v=12091422" rel="stylesheet">
     
     <!-- Alpine.js from CDN for Electron compatibility -->
     <!-- Component registration happens BEFORE Alpine starts -->
@@ -39,21 +42,14 @@
     </script>
     
     <!-- Font Awesome for icons -->
-    <link href="../vendor/fontawesome/css/all.min.css" rel="stylesheet">
-    
-    <!-- Mammoth.js for DOCX parsing -->
-    <script src="../vendor/mammoth/mammoth.browser.min.js"></script>
+    <link href="../vendor/fontawesome/css/all.min.css?v=12091422" rel="stylesheet">
     
     <!-- Marked.js for Markdown parsing -->
-    <script src="../vendor/dompurify/purify.min.js"></script>
-    <script src="../js/safe-html.js"></script>
-    <script src="../vendor/highlight/highlight.min.js"></script>
-    <script src="../vendor/marked/marked.umd.js"></script>
+    <script src="../vendor/dompurify/purify.min.js?v=12091422"></script>
+    <script src="../js/safe-html.js?v=12091422"></script>
+    <script src="../vendor/marked/marked.umd.js?v=12091422"></script>
 
-    <!-- KaTeX for inline and display equations -->
-    <link rel="stylesheet" href="../vendor/katex/katex.min.css">
-    <script src="../vendor/katex/katex.min.js"></script>
-    <script src="../vendor/katex/contrib/auto-render.min.js"></script>
+    <!-- KaTeX, highlight.js, mammoth and PDF.js are fetched when first needed: js/lazy-libs.js -->
     
     <style>
         html,
@@ -144,25 +140,56 @@
         .citation-popup p { margin: 0; padding: 8px 10px; overflow-y: auto; font-size: 0.8rem; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
 
         @property --done { syntax: '<number>'; inherits: false; initial-value: 0; }
-        .file-cards { display: flex; gap: 8px; margin-bottom: 6px; padding: 6px 4px 0; overflow-x: auto; }
-        .file-card { position: relative; display: flex; flex: 0 0 auto; align-items: center; gap: 8px; max-width: 200px; margin: 0; padding: 4px 10px 4px 4px; border: 1px solid var(--border); border-radius: 9px; background: var(--surface-elevated); }
-        .file-thumb { position: relative; flex-shrink: 0; display: flex; align-items: center; justify-content: center; width: 30px; height: 38px; overflow: hidden; border: 1px solid var(--border); border-radius: 5px; background: #fff; }
+        /* Attached files peek over the top edge of the message box, showing the top of the first page. Pointing at one shows the file in full. */
+        .file-cards { display: flex; align-items: flex-start; gap: 10px; padding: 6px 12px 0; overflow-x: auto; }
+        .file-card { position: relative; flex: 0 0 auto; width: 132px; height: 40px; margin: 0; overflow: hidden; border: 1px solid var(--border); border-bottom: 0; border-radius: 10px 10px 0 0; background: #fff; box-shadow: 0 -2px 8px rgba(106, 66, 194, 0.1); cursor: pointer; outline: none; transition: transform 0.15s; }
+        .file-card:hover, .file-card:focus-visible { transform: translateY(-4px); }
+        .file-privacy { align-self: center; flex: 0 0 auto; margin-left: auto; padding: 2px 9px; border: 1px solid var(--border); border-radius: 999px; font-size: 0.68rem; color: var(--muted); white-space: nowrap; }
+        .file-thumb { position: absolute; inset: 0; display: flex; align-items: center; justify-content: flex-end; overflow: hidden; background: #fff; }
         .file-thumb img { width: 100%; height: 100%; object-fit: cover; object-position: top; }
-        .file-type { font-size: 0.55rem; font-weight: 700; text-transform: uppercase; color: #6a42c2; }
-        /* The shade is wiped away clockwise from 12 o'clock as --done goes from 0 to 1 */
-        .file-shade { position: absolute; inset: 0; background: conic-gradient(transparent calc(var(--done) * 1turn), rgba(22, 12, 44, 0.62) 0); transition: --done 0.35s linear, opacity 0.3s; }
-        .file-card--failed .file-thumb { border-color: #c62828; }
-        .file-card--failed .file-shade, .file-card--ready .file-shade { opacity: 0; }
-        /* No percentage yet: a turning wedge shows that work is going on */
-        .file-thumb--waiting .file-shade { background: conic-gradient(from var(--spin, 0deg), transparent 0.22turn, rgba(22, 12, 44, 0.62) 0); animation: file-wait 1.1s linear infinite; }
-        @property --spin { syntax: '<angle>'; inherits: false; initial-value: 0deg; }
-        @keyframes file-wait { to { --spin: 360deg; } }
-        .file-remove { position: absolute; top: -6px; right: -6px; width: 18px; height: 18px; padding: 0; border: 1px solid var(--border); border-radius: 50%; background: var(--bg); color: var(--muted); font-size: 0.65rem; cursor: pointer; }
-        .file-card figcaption { display: grid; min-width: 0; font-size: 0.68rem; line-height: 1.3; }
+        .file-type { padding-right: 30px; font-size: 1rem; font-weight: 700; text-transform: uppercase; color: #6a42c2; opacity: 0.55; }
+        /* While a file is processed, a wave of the main colour rises over its card, level with the progress.
+           Without a progress number (the server upload) it holds half way and keeps rolling. */
+        .file-shade { position: absolute; inset: 0; overflow: hidden; pointer-events: none; opacity: 0; mix-blend-mode: multiply; transition: --done 0.35s linear, opacity 0.4s;
+            background: linear-gradient(105deg, transparent 38%, rgba(255, 255, 255, 0.35) 50%, transparent 62%) 0 0 / 250% 100%; animation: file-shimmer 2.2s linear infinite; }
+        .file-shade::before, .file-shade::after { content: ''; position: absolute; left: 0; right: 0; height: 100%; top: calc((1 - var(--done)) * 100% - 5px);
+            background: color-mix(in srgb, var(--accent) 85%, transparent);
+            -webkit-mask: var(--wave) repeat-x 0 0 / 64px 8px, linear-gradient(#000 0 0) 0 7px / 100% 100% no-repeat;
+            mask: var(--wave) repeat-x 0 0 / 64px 8px, linear-gradient(#000 0 0) 0 7px / 100% 100% no-repeat;
+            animation: file-wave 1.7s linear infinite; }
+        .file-shade::after { top: calc((1 - var(--done)) * 100% - 2px); background: color-mix(in srgb, var(--accent) 50%, transparent); animation-duration: 2.6s; animation-direction: reverse; }
+        .file-shade { --wave: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='64' height='8' viewBox='0 0 64 8'%3E%3Cpath d='M0 4Q16-2 32 4T64 4V8H0Z'/%3E%3C/svg%3E"); }
+        .file-card--uploading .file-shade, .file-card--ingesting .file-shade { opacity: 1; }
+        .file-view > .file-shade { opacity: 1; }
+        .file-view > .file-shade::before, .file-view > .file-shade::after { opacity: 0.45; }
+        .file-card--waiting .file-shade::before { top: calc(50% - 5px); }
+        .file-card--waiting .file-shade::after { top: calc(50% - 2px); }
+        @keyframes file-wave { to { -webkit-mask-position: 64px 0, 0 7px; mask-position: 64px 0, 0 7px; } }
+        @keyframes file-shimmer { to { background-position: -250% 0; } }
+        .file-remove, .file-view-close { position: absolute; top: 3px; right: 3px; z-index: 1; width: 18px; height: 18px; padding: 0; border: 1px solid var(--border); border-radius: 50%; background: var(--bg); color: var(--muted); font-size: 0.65rem; cursor: pointer; }
+        .file-card figcaption { position: absolute; top: 0; left: 0; right: 0; height: 40px; display: grid; align-content: end; min-width: 0; padding: 3px 24px 3px 8px; font-size: 0.68rem; line-height: 1.3; background: linear-gradient(transparent, color-mix(in srgb, var(--surface-elevated) 92%, transparent) 65%); }
         .file-name { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--text); }
         .file-state { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--muted); }
         .file-card--failed .file-state { color: #c62828; }
-        @media (prefers-reduced-motion: reduce) { .file-thumb--waiting .file-shade { animation: none; } .file-shade { transition: none; } }
+        @media (prefers-reduced-motion: reduce) { .file-shade, .file-shade::before, .file-shade::after { animation: none; } .file-shade { transition: none; } .file-card { transition: none; } }
+        /* The file in full: above everything, so the chat does not move */
+        .file-view { position: fixed; z-index: 1500; display: flex; flex-direction: column; overflow: hidden; border: 1px solid var(--border); border-radius: 12px; background: var(--bg); box-shadow: 0 10px 40px rgba(22, 12, 44, 0.28); }
+        .file-view-head { position: relative; display: flex; align-items: center; gap: 10px; padding: 8px 36px 8px 14px; border-bottom: 1px solid var(--border); font-size: 0.78rem; }
+        .file-view-head .file-name { flex: 1; min-width: 0; }
+        .file-view-close { top: 8px; right: 10px; }
+        .file-view-body { flex: 1 1 auto; overflow: auto; padding: 10px; background: color-mix(in srgb, var(--muted) 7%, var(--bg)); }
+        .file-view-pages > * { display: block; max-width: 100%; margin: 0 auto 10px; }
+        .file-view-page { width: 100%; height: auto; background: #fff; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.2); }
+        .file-view-image { height: auto; border-radius: 6px; }
+        .file-view-note { font-size: 0.75rem; color: var(--muted); text-align: center; }
+        .file-view-text { padding: 14px 18px; border-radius: 6px; background: #fff; color: #1b1b1b; font-size: 0.85rem; line-height: 1.55; overflow-wrap: anywhere; }
+        .file-view-text h1, .file-view-text h2, .file-view-text h3 { margin: 0.9em 0 0.4em; font-weight: 600; }
+        .file-view-text h1 { font-size: 1.3rem; } .file-view-text h2 { font-size: 1.1rem; } .file-view-text h3 { font-size: 1rem; }
+        .file-view-text p, .file-view-text ul, .file-view-text ol { margin: 0.5em 0; }
+        .file-view-text ul { list-style: disc; padding-left: 1.4em; } .file-view-text ol { list-style: decimal; padding-left: 1.4em; }
+        .file-view-text table { border-collapse: collapse; } .file-view-text td, .file-view-text th { padding: 3px 8px; border: 1px solid #ccc; }
+        .file-view-text pre { padding: 8px; overflow-x: auto; background: #f3f0fa; border-radius: 4px; }
+        .file-view-text img { max-width: 100%; height: auto; }
 
         .tool-ask { position: fixed; inset: 0; z-index: 1400; display: flex; align-items: center; justify-content: center; padding: 16px; background: rgba(0, 0, 0, 0.45); }
         .tool-ask-panel { width: 100%; max-width: 440px; padding: 16px; border: 1px solid var(--border); border-radius: 14px; background: linear-gradient(var(--surface-elevated), var(--surface-elevated)), var(--bg); color: var(--text); }
@@ -1367,8 +1394,8 @@
     <div
         x-show="onboarding.open"
         @keydown.window.escape="if (onboarding.open) closeOnboarding(true)"
-        @keydown.window.arrow-right.prevent="if (onboarding.open) nextOnboardingStep()"
-        @keydown.window.arrow-left.prevent="if (onboarding.open) previousOnboardingStep()"
+        @keydown.window.arrow-right="if (onboarding.open) { $event.preventDefault(); nextOnboardingStep(); }"
+        @keydown.window.arrow-left="if (onboarding.open) { $event.preventDefault(); previousOnboardingStep(); }"
         x-transition:enter="transition ease-out duration-200"
         x-transition:enter-start="opacity-0"
         x-transition:enter-end="opacity-100"
@@ -2032,7 +2059,7 @@
                 </div>
                 <div id="messages-container" style="max-width:820px; margin:0 auto; display:flex; flex-direction:column; gap:8px;">
                     <template x-for="message in messages" :key="message.id">
-                        <div class="message-animate"
+                        <div x-init="$el.classList.toggle('message-animate', chatReady)"
                              :style="'display:block;'">
 
                             <!-- User bubble -->
@@ -2075,6 +2102,10 @@
                                                 onerror="this.style.display='none'; this.parentElement.innerHTML='<i class=\'fas fa-robot\' style=\'font-size:7px;color:var(--accent);\'></i>'">
                                         </div>
                                         <span style="font-size:0.6rem; letter-spacing:0.16em; text-transform:uppercase; color:var(--muted);" x-text="message.model"></span>
+                                        <!-- Peer2Peer demo: the peer that answered, and what LLMMS Select found the question needs -->
+                                        <span x-show="message.peer || message.capabilities?.length"
+                                              x-text="[message.peer && `peer${message.peer}`, ...(message.capabilities || []).filter(c => c.weight >= 0.01).map(c => `${c.name.replaceAll('_', ' ')} ${(c.weight * 100).toFixed(1)}%`)].filter(Boolean).join(' · ')"
+                                              title="The peer that answered, and what LLMMS Select found this question needs" style="font-size:0.65rem; color:var(--muted); opacity:0.8;"></span>
                                     </div>
                                     <!-- Plain content -->
                                     <div class="md-content" x-html="window.safeHtml(message.content)" @click="openCitation($event, message)"
@@ -2162,29 +2193,48 @@
                             </button>
                         </template>
                     </div>
-                    <div x-cloak x-show="uploadedFiles.length > 0" role="status" style="font-size:0.78rem; color:var(--muted); margin-bottom:6px;"
-                        x-text="localRagEnabled
-                            ? 'Privacy on: files are read in your browser. Your question and matching excerpts go to your chosen model.'
-                            : 'Privacy off: documents are uploaded to the ChatUCY server for search, and matching excerpts go to your chosen model.'"></div>
-                    <!-- Attached files: a small preview that is revealed clockwise while it is processed -->
+                    <!-- Attached files: cards peeking over the message box. Pointing at one (or tapping it) shows the file in full. -->
                     <div x-show="uploadedFiles.length > 0" class="file-cards custom-scrollbar">
                         <template x-for="f in uploadedFiles" :key="f.id">
-                            <figure class="file-card" :class="`file-card--${f.status}`">
-                                <div class="file-thumb" :class="(f.status === 'uploading' || (f.status === 'ingesting' && !f.progress)) && 'file-thumb--waiting'"
+                            <figure class="file-card" :class="[`file-card--${f.status}`, (f.status === 'uploading' || (f.status === 'ingesting' && !f.progress)) && 'file-card--waiting']" tabindex="0"
+                                @mouseenter="showFileView(f, $el)" @mouseleave="hideFileView()"
+                                @focus="showFileView(f, $el)" @blur="hideFileView()" @click="showFileView(f, $el)">
+                                <div class="file-thumb"
                                     role="progressbar" aria-valuemin="0" aria-valuemax="100" :aria-valuenow="Math.round((f.progress || 0) * 100)" :aria-label="`${f.name}: ${fileCardLabel(f)}`">
                                     <img x-show="f.preview" :src="f.preview || null" alt="">
                                     <span x-show="!f.preview" class="file-type" x-text="f.name.split('.').pop()"></span>
-                                    <div class="file-shade" :style="`--done:${f.progress || 0}`"></div>
                                 </div>
-                                <button type="button" class="file-remove" x-show="f.status !== 'ingesting' && f.status !== 'uploading'" @click="removeUploadedFile(f.id)" :aria-label="`Remove ${f.name}`">
+                                <button type="button" class="file-remove" x-show="f.status !== 'ingesting' && f.status !== 'uploading'" @click.stop="removeUploadedFile(f.id)" :aria-label="`Remove ${f.name}`">
                                     <i class="fas fa-times"></i>
                                 </button>
                                 <figcaption>
                                     <span class="file-name" x-text="f.name" :title="f.name"></span>
                                     <span class="file-state" x-text="fileCardLabel(f)"></span>
                                 </figcaption>
+                                <div class="file-shade" :style="`--done:${f.progress || 0}`"></div>
                             </figure>
                         </template>
+                        <span class="file-privacy" role="status"
+                            :title="localRagEnabled
+                                ? 'Privacy on: files are read in your browser. Your question and matching excerpts go to your chosen model.'
+                                : 'Privacy off: documents are uploaded to the ChatUCY server for search, and matching excerpts go to your chosen model.'"
+                            x-text="localRagEnabled ? 'Read in your browser' : 'Uploaded to the server for search'"></span>
+                    </div>
+                    <div class="file-view" x-cloak x-show="fileViewing.entry" role="dialog" aria-label="File preview"
+                        :style="`left:${fileViewing.left}px; bottom:${fileViewing.bottom + 2}px; width:min(560px, calc(100vw - 16px)); max-height:min(45vh, 400px, calc(100vh - ${fileViewing.bottom}px - 76px));`"
+                        @mouseenter="clearTimeout(fileViewTimer)" @mouseleave="hideFileView()"
+                        @pointerdown.window="if (fileViewing.entry && !$event.target.closest('.file-card, .file-view')) fileViewing.entry = null"
+                        @keydown.escape.window="fileViewing.entry = null">
+                        <div class="file-view-head">
+                            <span class="file-name" x-text="fileViewing.entry?.name"></span>
+                            <span class="file-state" x-text="fileViewing.entry ? fileCardLabel(fileViewing.entry) : ''"></span>
+                            <button type="button" class="file-view-close" x-show="fileViewing.entry && fileViewing.entry.status !== 'ingesting' && fileViewing.entry.status !== 'uploading'"
+                                @click="removeUploadedFile(fileViewing.entry.id)" aria-label="Remove file"><i class="fas fa-times"></i></button>
+                        </div>
+                        <div class="file-view-body" x-ref="fileViewBody"></div>
+                        <!-- Grayed while the file is being processed, as on its card -->
+                        <div class="file-shade" x-show="fileViewing.entry && (fileViewing.entry.status === 'uploading' || fileViewing.entry.status === 'ingesting')"
+                            :style="{ '--done': fileViewing.entry?.progress || 0 }"></div>
                     </div>
 
                     <div data-tour="composer-shell" style="background:var(--surface-elevated); border:1px solid var(--border); border-radius:14px; box-shadow:0 2px 16px rgba(106,66,194,0.08); padding:10px 12px;">
@@ -2272,6 +2322,20 @@
                                     <i class="fas fa-brain" style="font-size:0.65rem;"></i>
                                     <span style="min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" x-text="thinkingToggleLabel()"></span>
                                 </button>
+                                <button type="button" class="ds-btn plain-btn" @click="togglePeer2Peer()" :aria-pressed="peer2peer"
+                                    :style="peer2peer ? 'border-color:var(--accent); color:var(--accent);' : ''"
+                                    title="Ask the LLMMS+ peer-to-peer network">
+                                    <i class="fas fa-project-diagram" aria-hidden="true"></i> <span x-text="peer2peer ? 'Peer2Peer On' : 'Peer2Peer'"></span>
+                                </button>
+                                <!-- Desktop app only: the settings of the node inside it -->
+                                <template x-if="isDesktopApp">
+                                    <button type="button" class="ds-btn plain-btn" onclick="window.llmmsNetworkSettings()"
+                                        title="Peer2Peer settings" aria-label="Peer2Peer settings"><i class="fas fa-sliders-h" aria-hidden="true"></i></button>
+                                </template>
+                                <template x-if="isDesktopApp">
+                                    <button type="button" class="ds-btn plain-btn" onclick="window.llmmsModels()"
+                                        title="Download and share models" aria-label="Models"><i class="fas fa-cube" aria-hidden="true"></i></button>
+                                </template>
                                 <button
                                     class="composer-desktop-toggle"
                                     @click="toggleLocalRagEnabled()"
@@ -2284,8 +2348,8 @@
                                     <span style="min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" x-text="localRagEnabled ? 'Privacy On' : 'Privacy Off'"></span>
                                 </button>
 
-                                <!-- Desktop app only: the folder the agent may work in -->
-                                <template x-if="isDesktopApp">
+                                <!-- Desktop app only: the folder the agent may work in (not with Peer2Peer: chat only) -->
+                                <template x-if="isDesktopApp && !peer2peer">
                                     <button type="button" class="ds-btn plain-btn agent-folder" @click="toggleAgentFolder()"
                                         :aria-pressed="Boolean(agentInfo?.folder)"
                                         :title="agentError || (agentInfo?.folder ? `Agent works in ${agentInfo.folder}. Click to close.` : 'Open a folder for the agent to work in')">
@@ -2318,7 +2382,7 @@
                                         title="Attach file">
                                         <i class="fas fa-paperclip"></i>
                                     </button>
-                                    <input type="file" multiple x-ref="fileInput" @change="handleFileUpload($event)" class="hidden" accept=".pdf,.txt,image/*">
+                                    <input type="file" multiple x-ref="fileInput" @change="handleFileUpload($event)" class="hidden" accept=".pdf,.txt,.md,.markdown,.docx,.pptx,image/*">
 
 
                                     <!-- Live Browser View Toggle -->
@@ -2749,17 +2813,9 @@
       })();
     </script>
 
-    <!-- PDF.js Module Import -->
-    <script type="module">
-        import * as pdfjsLib from "../js/browser-rag/pdf.mjs";
-        pdfjsLib.GlobalWorkerOptions.workerSrc = "../js/browser-rag/pdf.worker.mjs";
-        window.pdfjsLib = pdfjsLib;
-        console.log("Local PDF.js imported and attached to window.pdfjsLib");
-    </script>
-    
     <!-- MCP Browser Client for Web Mode (Remote MCP servers only) -->
-    <script src="../js/mcp-browser-client.js"></script>
-    <script src="../js/mcp-config-manager.js"></script>
+    <script src="../js/mcp-browser-client.js?v=12091422"></script>
+    <script src="../js/mcp-config-manager.js?v=12091422"></script>
     
     <!-- Agent Integration (Electron + Web unified interface) -->
     <script type="module">
@@ -3293,6 +3349,9 @@
             </div>
         </div>
     </div>
-<script src="../js/ds-theme.js"></script>
+<script src="../js/p2p-desktop.js?v=12091422"></script>
+    <script src="../js/p2p-models.js?v=12091422"></script>
+    <script src="../js/p2p-demo.js?v=12091422"></script>
+    <script src="../js/ds-theme.js?v=12091422"></script>
 </body>
 </html>

@@ -90,6 +90,8 @@ import { formatEvidenceContext } from '../searchProviders.js';
 import { decorateCodeBlocks, formatMessageTime, messagePlainText } from '../message-tools.js';
 import { chatExtras } from './chat-extras.js';
 import { filePreview, imageForHistory } from '../file-preview.js';
+import { fileView } from '../file-viewer.js';
+import { ensureMath } from '../lazy-libs.js';
 import { historyFor } from '../chat/context.js';
 import { chatSummaries } from './chat-summaries.js';
 import { chatDesktop } from './chat-desktop.js';
@@ -101,6 +103,9 @@ window.askAgent = askAgent;
 // API Base URL for model loading (Electron will use this to get available models)
 const API_BASE_URL = 'https://chatucy.cs.ucy.ac.cy/api';
 const LAST_MODEL_KEY = 'chatucy_last_model';
+// What the Peer2Peer button uses on the website: 'demo' is the LLMMS+ demo network (js/p2p-demo.js),
+// 'node' is the LLM-MS node of this server. The desktop app always has its own node inside it.
+const PEER2PEER_ON_WEBSITE = 'demo';
 const CURRENT_SESSION_KEY = 'chatucy_current_session';
 const STORAGE_KEYS = {
     appState: 'chat_app_state_v2',
@@ -214,7 +219,14 @@ function appendWithoutDuplicate(existing, incoming) {
 }
 
 function renderMath(element) {
-    if (!element || typeof window.renderMathInElement !== 'function') return;
+    if (!element) return;
+    if (typeof window.renderMathInElement !== 'function') {
+        // KaTeX is fetched with the first maths in a chat, which is then drawn when it arrives.
+        if (/\$|\\\(|\\\[/.test(element.textContent)) {
+            ensureMath().then(() => renderMath(element)).catch(error => console.warn('[math] Could not load KaTeX:', error));
+        }
+        return;
+    }
     window.renderMathInElement(element, {
         delimiters: [
             { left: '$$', right: '$$', display: true },
@@ -475,6 +487,10 @@ function chatApp() {
         uploadedFileName: '',
         uploadedFilePreview: null, // Base64 preview for images
         uploadedFiles: [],
+        // The attached file shown in full above its card, and where.
+        chatReady: false,
+        fileViewing: { entry: null, left: 0, bottom: 0 },
+        fileViewTimer: null,
         conversationManager: new ConversationManager(API_BASE_URL), // Conversation summarization manager
         onboarding: {
             open: false,
@@ -697,9 +713,15 @@ function chatApp() {
                 this.llmProviderType = settings.providerType;
                 this.llmAuthToken = settings.authToken;
                 localStorage.setItem(STORAGE_KEYS.llmBaseUrl, JSON.stringify(settings));
+                const chat = window.chatAppState;
+                if (chat?.peer2peer) {
+                    // Peer2Peer keeps its own address. These settings apply when it is turned off.
+                    chat.providerBeforePeer2Peer = settings;
+                    return;
+                }
                 window.LLM_PROVIDER_SETTINGS = settings;
-                if (window.chatAppState?.loadModels) {
-                    window.chatAppState.loadModels();
+                if (chat?.loadModels) {
+                    chat.loadModels();
                 }
             },
             resetLLMSettings() {
@@ -968,6 +990,8 @@ function chatApp() {
             this.$nextTick(() => {
                 renderMath(document.getElementById('messages-container'));
                 this.scrollToBottom();
+                // Messages already in the chat appear at once; only later ones fade in.
+                this.chatReady = true;
             });
             
             this.$watch('currentSession', () => {
@@ -1468,6 +1492,10 @@ function chatApp() {
                 } else if (Object.keys(parsed.localRagFileStates || {}).length) {
                     this.localRagFileStates = {};
                     this.ragNotice = 'Document search was upgraded. Attach your earlier documents again to search them.';
+                    // Remember the upgrade, so the notice is shown once and not on every visit.
+                    localStorage.setItem(STORAGE_KEYS.localRagPrefs, JSON.stringify({
+                        ...parsed, indexVersion: RAG_INDEX_VERSION, localRagFileStates: {}
+                    }));
                 }
             } catch (error) {
                 console.warn('[ChatApp] Failed to load Privacy preferences:', error);
@@ -3291,10 +3319,65 @@ function chatApp() {
             return ranked[0]?.id || models[0]?.id || null;
         },
         
+        // LLMMS+ peer-to-peer. Off: the page works as before. On: the model list and the chat go
+        // to our own node, with "Auto" (LLMMS Select chooses first) and the network's models.
+        peer2peer: false,
+        peer2peerStarting: false,
+        peer2peerDemo: false,
+        watchingModels: false,
+        providerBeforePeer2Peer: null,
+        modelBeforePeer2Peer: null,
+
+        async togglePeer2Peer() {
+            if (this.peer2peerStarting) return;
+            // The website reaches our server's node; the desktop app has a node inside it.
+            let base = PEER2PEER_ON_WEBSITE === 'demo' ? `${location.origin}/llmms/peer1` : `${location.origin}/llmms-node`;
+            const invoke = window.__TAURI__?.core?.invoke;
+            if (!this.peer2peer && invoke) {
+                this.peer2peerStarting = true;
+                try {
+                    base = (await invoke('p2p_start')).url;
+                } catch (error) {
+                    window.alert(`Peer2Peer: ${error}`);
+                    return;
+                } finally {
+                    this.peer2peerStarting = false;
+                }
+            }
+            this.peer2peer = !this.peer2peer;
+            this.peer2peerDemo = this.peer2peer && !invoke && PEER2PEER_ON_WEBSITE === 'demo';
+            if (this.peer2peer) {
+                this.providerBeforePeer2Peer = window.LLM_PROVIDER_SETTINGS || null;
+                this.modelBeforePeer2Peer = this.selectedModel;
+                window.LLM_PROVIDER_SETTINGS = { providerType: 'openai-compatible', baseUrl: base, authToken: '' };
+            } else {
+                window.LLM_PROVIDER_SETTINGS = this.providerBeforePeer2Peer;
+                this.selectedModel = this.modelBeforePeer2Peer;
+            }
+            this.availableModels = [];
+            await this.loadModels();
+            if (this.peer2peer && this.availableModels.some(m => m.id === 'auto')) this.selectedModel = 'auto';
+            // A node that has just started needs a moment to meet the others: look again.
+            for (let tries = 0; tries < 10 && this.peer2peer && !this.peer2peerDemo && this.availableModels.length < 2; tries++) {
+                await new Promise(resolve => setTimeout(resolve, 3000));
+                if (!this.peer2peer) return;
+                const chosen = this.selectedModel;
+                await this.loadModels();
+                // Keep a model picked meanwhile; go to Auto only if that one is gone.
+                if (this.selectedModel !== chosen && this.availableModels.some(m => m.id === 'auto')) this.selectedModel = 'auto';
+            }
+            if (this.peer2peer && !this.watchingModels) {
+                this.watchingModels = true;
+                window.addEventListener('llmms-models-changed', () => { if (this.peer2peer) this.loadModels(); });
+            }
+        },
+
         async loadModels() {
             this.modelsLoading = true;
             try {
-                const models = this.filterChatModels(await loadAvailableModels());
+                const models = this.filterChatModels(this.peer2peerDemo ? await window.llmmsDemo.models() : await loadAvailableModels({ force: this.peer2peer }));
+                // Peer-to-peer: "Auto" comes first.
+                if (this.peer2peer) models.sort((a, b) => (b.id === 'auto') - (a.id === 'auto'));
                 this.availableModels = models.map(model => {
                     const inferred = this.detectModelCapabilities(model.id || model.displayName || '');
                     return {
@@ -3322,6 +3405,12 @@ function chatApp() {
                 console.log('[ChatApp] Successfully loaded models');
             } catch (error) {
                 console.error('[ChatApp] Failed to load models from provider:', error);
+                // Peer-to-peer shows the network or nothing, never the server's own models.
+                if (this.peer2peer) {
+                    this.availableModels = [];
+                    this.selectedModel = '';
+                    return;
+                }
                 try {
                     const response = await fetch(`${API_BASE_URL}/get_models`);
                     if (!response.ok) {
@@ -3397,7 +3486,7 @@ function chatApp() {
             this.sessions.unshift(newSession); // Add to the beginning of the array
             this.currentSession = newSession.id;
             this.messages = newSession.messages;
-            if (workspaceDefaults?.defaultModel) {
+            if (workspaceDefaults?.defaultModel && !this.peer2peer) {
                 this.selectedModel = workspaceDefaults.defaultModel;
                 this.syncThinkingToggle();
             }
@@ -3532,13 +3621,16 @@ function chatApp() {
                     this.saveSessions();
                 }
             } else if (this.modal.type === 'delete') {
-                const index = this.sessions.findIndex(s => s.id === this.modal.sessionId);
-                if (index !== -1) {
-                    await this.clearSessionDocumentStore(this.modal.sessionId);
-                    this.sessions.splice(index, 1);
+                const sessionId = this.modal.sessionId;
+                if (this.sessions.some(s => s.id === sessionId)) {
+                    // A reply still being written stops with the chat.
+                    await this.stopCurrentSessionResponses(sessionId);
+                    await this.clearSessionDocumentStore(sessionId);
+                    // The list may have changed while the documents were removed: remove by id.
+                    this.sessions = this.sessions.filter(s => s.id !== sessionId);
                     
                     // If we deleted the current session, switch to another or create new
-                    if (this.currentSession === this.modal.sessionId) {
+                    if (this.currentSession === sessionId) {
                         if (this.sessions.length > 0) {
                             this.selectSession(this.sessions[0].id);
                         } else {
@@ -3570,6 +3662,11 @@ function chatApp() {
 
             if (removedSessionIds.size === 0 && !includeWorkspaces) {
                 return;
+            }
+
+            // Replies still being written stop with their chats.
+            for (const sessionId of removedSessionIds) {
+                await this.stopCurrentSessionResponses(sessionId);
             }
 
             if (includeWorkspaces) {
@@ -3747,17 +3844,33 @@ function chatApp() {
                     .map(f => f.storageKey)
                     .filter(Boolean);
 
-                await clearWorkspaceFileBlobs(storageKeys);
+                // One failed cleanup must not leave a half-deleted workspace.
+                let incomplete = false;
+                const attempt = async work => {
+                    try {
+                        await work();
+                    } catch (error) {
+                        incomplete = true;
+                        console.warn('[ChatApp] Workspace cleanup failed:', error);
+                    }
+                };
                 for (const sessionId of deletedSessionIds) {
-                    await this.clearSessionDocumentStore(sessionId);
+                    await attempt(() => this.stopCurrentSessionResponses(sessionId));
+                }
+                await attempt(() => clearWorkspaceFileBlobs(storageKeys));
+                for (const sessionId of deletedSessionIds) {
+                    await attempt(() => this.clearSessionDocumentStore(sessionId));
                 }
                 for (const ref of workspaceRefs) {
                     if (ref?.fileId) {
-                        await this.ragTask('delete', {
+                        await attempt(() => this.ragTask('delete', {
                             filters: { sourceType: 'workspaceAttachment', workspaceId, chatId: null, fileId: ref.fileId }
-                        });
+                        }));
                     }
                     this.removeLocalRagState(ref.fileId);
+                }
+                if (incomplete) {
+                    this.ragNotice = 'Some files of the deleted workspace could not be removed from this browser.';
                 }
                 this.workspaces = this.workspaces.filter(w => w.id !== workspaceId);
                 this.workspaceFiles = this.workspaceFiles.filter(f => f.workspaceId !== workspaceId);
@@ -4464,12 +4577,33 @@ function chatApp() {
                 event.target.value = '';
             }
         },
+        // Pointing at (or tapping) a card shows the file in full above it. It stays while the
+        // pointer is on the card or on the view, and goes shortly after.
+        showFileView(entry, card) {
+            clearTimeout(this.fileViewTimer);
+            const box = card.getBoundingClientRect();
+            const width = Math.min(560, window.innerWidth - 16);
+            this.fileViewing = {
+                entry,
+                left: Math.max(8, Math.min(box.left, window.innerWidth - width - 8)),
+                bottom: window.innerHeight - box.top
+            };
+            this.$nextTick(() => this.$refs.fileViewBody?.replaceChildren(fileView(entry.file)));
+        },
+
+        hideFileView(delay = 250) {
+            clearTimeout(this.fileViewTimer);
+            this.fileViewTimer = setTimeout(() => { this.fileViewing.entry = null; }, delay);
+        },
+
         removeUploadedFile(fileId) {
+            if (this.fileViewing.entry?.id === fileId) this.fileViewing.entry = null;
             this.uploadedFiles = this.uploadedFiles.filter(f => f.id !== fileId);
             if (!this.uploadedFiles.length) this.clearFile();
         },
         
         clearFile() {
+            this.fileViewing.entry = null;
             this.uploadedFile = null;
             this.uploadedFileName = '';
             this.uploadedFilePreview = null;
@@ -4667,7 +4801,7 @@ function chatApp() {
                     }
                 }
                 
-                const localTools = canUseAgent ? await this.desktopTools() : null;
+                const localTools = canUseAgent && !this.peer2peer ? await this.desktopTools() : null;
                 if (localTools) {
                     toolSchemas = [...localTools.schemas, ...toolSchemas.filter(tool => !localTools.has(tool.name))];
                 }
@@ -4824,7 +4958,7 @@ function chatApp() {
                 const sessionRecord = this.getSessionById(sessionId);
 
                 // Call agent integration (supports file uploads and conversation context)
-                const result = await window.askAgent(
+                const result = await (this.peer2peerDemo ? window.llmmsDemo.ask : window.askAgent)(
                     finalQuery,
                     toolSchemas,
                     activeModelId,
@@ -4925,7 +5059,7 @@ function chatApp() {
                 if (requestId) {
                     this.unregisterInFlightRequest(sessionId, requestId);
                     this.canceledRequestIds.delete(requestId);
-                    this.scheduleSummary(sessionId, activeModelId);
+                    if (!this.peer2peerDemo) this.scheduleSummary(sessionId, activeModelId);
                 }
                 const noMoreRequests = this.getInFlightRequestCount(sessionId) === 0;
                 this.saveSessions(sessionId, { immediate: noMoreRequests ? true : false });
@@ -4937,6 +5071,23 @@ function chatApp() {
             if (!message) return;
 
             if (event.type === 'started') {
+                return;
+            }
+
+            // Peer-to-peer: name the model that really answered, not "auto".
+            if (event.type === 'served_model') {
+                if (this.peer2peer) {
+                    message.model = event.model;
+                    message.peer = event.peer || null;
+                    message.showModelInfo = true;
+                    this.saveSessions(sessionId, { immediate: false });
+                }
+                return;
+            }
+
+            // Peer2Peer demo: what Select found the question needs, shown beside the model's name.
+            if (event.type === 'select') {
+                message.capabilities = event.capabilities.slice(0, 3);
                 return;
             }
 

@@ -1,5 +1,6 @@
 // Small helpers for reading and reusing chat messages.
 import { previewKind, togglePreview } from './code-preview.js';
+import { ensureHighlight } from './lazy-libs.js';
 
 export function formatMessageTime(isoDate) {
     if (!isoDate) return '';
@@ -53,6 +54,15 @@ function createPreviewButton(pre, code, kind) {
     return button;
 }
 
+// highlight.js is fetched with the first code block; the block is coloured when it arrives.
+function highlight(code, language) {
+    const colour = () => {
+        if (window.hljs?.getLanguage(language)) window.hljs.highlightElement(code);
+    };
+    if (window.hljs) return colour();
+    ensureHighlight().then(colour).catch(error => console.warn('[code] Could not load highlight.js:', error));
+}
+
 // Colours code and adds a copy button. Safe to call again on the same element.
 export function decorateCodeBlocks(container) {
     container.querySelectorAll('pre:not([data-decorated])').forEach(pre => {
@@ -62,9 +72,7 @@ export function decorateCodeBlocks(container) {
         const language = code?.className.match(/language-([\w+#-]+)/)?.[1];
         const kind = previewKind(language);
         if (code && kind) pre.appendChild(createPreviewButton(pre, code, kind));
-        if (language && window.hljs?.getLanguage(language)) {
-            window.hljs.highlightElement(code);
-        }
+        if (language) highlight(code, language);
         pre.appendChild(createCopyButton(pre));
     });
 }
