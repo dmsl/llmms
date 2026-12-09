@@ -10,6 +10,7 @@ import { clipMiddle, shrinkToolResults, toolResultLimit, toolResultText } from '
 import { estimateTokens, fitHistory, messageTokens, replyReserve } from './chat/context.js';
 import { summaryMessage, validSummary } from './chat/summary.js';
 import { createToolBox } from './chat/tool-select.js';
+import { isWebTool } from './web-tools.js';
 import { resolveContextLimit } from './llm-provider-adapters.js';
 import { getTimerManager } from './utils/timer-manager.js';
 import {
@@ -232,10 +233,11 @@ export async function askAgent(
     : userMessage;
 
   const modelSupportsTooling = await supportsToolsFromProvider(model);
+  const aboutDocuments = Boolean(handlers?.hasPassages) || promptText !== userMessage;
+  // A question about documents is answered from the passages, not from web lookups.
+  if (aboutDocuments) toolSchemas = (toolSchemas || []).filter(tool => tool.source !== 'web');
   const hasAvailableTools = Array.isArray(toolSchemas) && toolSchemas.length > 0;
   const normalizedMode = mode === 'agent' ? 'agent' : 'ask';
-
-  const aboutDocuments = Boolean(handlers?.hasPassages) || promptText !== userMessage;
   const sendsTools = normalizedMode === 'agent' && modelSupportsTooling && hasAvailableTools;
   const limit = await resolveContextLimit(getProviderSettings(), model, {
     override: handlers?.generation?.contextTokens,
@@ -636,7 +638,8 @@ function buildSteeringPrompts(mode) {
 RULES:
 - Do not mention tools that are unavailable.
 - Prefer a direct answer when tools are not needed.
-- If you use a tool, base your answer on the result and keep the final response concise.`;
+- If you use a tool, base your answer on the result and keep the final response concise.
+- When a result has web addresses, cite them.`;
 
   prompts.push({
     role: 'developer',
@@ -676,7 +679,7 @@ async function trimToContext(systemMessages, built, model, handlers, toolSchemas
   const toolTokens = toolSchemas?.length ? estimateTokens(JSON.stringify(toolSchemas)) : 0;
   // Tool definitions travel with every request; say so when they cannot fit.
   const toolsOverflow = toolTokens > 0 && fixedTokens + reserve > limit;
-  handlers?.onContext?.({ limit, reserve, systemTokens, dropped: fitted.dropped - summarized, summarized, toolTokens, toolsOverflow });
+  handlers?.onContext?.({ limit, reserve, systemTokens, dropped: fitted.dropped - summarized, summarized, kept: fitted.messages.length, toolTokens, toolsOverflow });
   // Ids are for our bookkeeping; providers do not accept unknown fields.
   return [...notes, ...fitted.messages.map(({ id, ...message }) => message), current];
 }
@@ -1115,6 +1118,19 @@ async function executeTools(toolCalls, options = {}) {
 
         const allTools = window.mcpBrowserClient.getAllTools();
         const toolInfo = allTools.find(t => t.modelName === toolCall.name && t.enabled !== false);
+        // The browser's own lookups: read-only, so no question is asked first.
+        if (!toolInfo && isWebTool(toolCall.name)) {
+          let failed = true;
+          try {
+            if (handlers.abortSignal?.aborted) throw new Error('Cancelled');
+            const result = await executeMiniSearchCommand({ name: toolCall.name, args: toolCall.args }, handlers.typedQuestion || '');
+            failed = false;
+            results.push({ id: toolCall.id, name: toolCall.name, result, success: true });
+          } finally {
+            handlers.onToolRun?.({ server: 'web', tool: toolCall.name, failed });
+          }
+          continue;
+        }
         if (!toolInfo) {
           throw new Error(`There is no tool called '${toolCall.name}'.`);
         }

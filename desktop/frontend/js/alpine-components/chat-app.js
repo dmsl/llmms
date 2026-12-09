@@ -87,6 +87,7 @@ import {
 } from '../workspace-file-store.js';
 import { extractImageTextWithOcr } from './image-ocr.js';
 import { formatEvidenceContext } from '../searchProviders.js';
+import { WEB_TOOLS } from '../web-tools.js';
 import { decorateCodeBlocks, formatMessageTime, messagePlainText } from '../message-tools.js';
 import { chatExtras } from './chat-extras.js';
 import { filePreview, imageForHistory } from '../file-preview.js';
@@ -1652,7 +1653,11 @@ function chatApp() {
             this.updateCardProgress(progress);
             const { stage, percent, processedChunks, totalChunks, backend } = progress;
             if (stage === 'model') {
-                this.ragProgress = `Preparing document search (the first time downloads up to 280 MB)… ${percent}%`;
+                // Only while the weights download, and only when document search is on: the
+                // tool picker loads the same model with Privacy off and says nothing.
+                this.ragProgress = this.localRagEnabled && percent < 100
+                    ? `Preparing document search (the first time downloads up to 280 MB)… ${percent}%`
+                    : '';
             } else if (stage === 'index') {
                 const where = backend === 'gpu' ? 'graphics card' : 'processor';
                 this.ragProgress = `Indexing document on the ${where}… ${processedChunks} of ${totalChunks} passages`;
@@ -4434,6 +4439,13 @@ function chatApp() {
             message.toolMessages = all;
         },
 
+        // "web: search_web ×6" instead of the same name six times.
+        toolsUsedText(message) {
+            const counts = new Map();
+            for (const name of message.toolsUsed || []) counts.set(name, (counts.get(name) || 0) + 1);
+            return [...counts].map(([name, number]) => (number > 1 ? `${name} ×${number}` : name)).join(', ');
+        },
+
         noteToolRun(messageId, sessionId, { server, tool, failed }) {
             const message = this.getMessageById(messageId, sessionId);
             if (!message) return;
@@ -4442,13 +4454,24 @@ function chatApp() {
 
         // Say how older messages were handled, instead of forgetting silently.
         setContextNote(messageId, sessionId, info) {
+            const before = this.contextBudgets[sessionId];
             this.contextBudgets[sessionId] = info;
+            // Only the latest reply carries the note: older ones described an older state.
+            for (const other of this.getSessionMessages(sessionId)) {
+                if (other.id !== messageId && other.contextNote) {
+                    other.contextNote = '';
+                    other.usedSummary = false;
+                }
+            }
             const message = this.getMessageById(messageId, sessionId);
             if (!message) return;
-            const { dropped, summarized, limit, toolTokens, toolsOverflow } = info;
+            const { dropped, kept, limit, toolTokens, toolsOverflow } = info;
+            // The summary is announced once, when it is first used. While the same one
+            // still stands in for the old messages, the turn fits and nothing is said.
+            const summarized = info.summarized === before?.summarized ? 0 : info.summarized;
             const count = number => `${number} earlier message${number === 1 ? '' : 's'}`;
             const parts = [];
-            if (summarized) parts.push(`${count(summarized)} sent as a summary`);
+            if (summarized) parts.push(`Older messages sent as a summary, the latest ${kept} in full`);
             if (dropped) parts.push(`${count(dropped)} left out`);
             const notes = [];
             if (parts.length) notes.push(`${parts.join(', ')} to fit this model (about ${limit.toLocaleString()} tokens).`);
@@ -4808,6 +4831,11 @@ function chatApp() {
                     }
                 }
                 
+                // The website's own lookups join the MCP tools. The desktop app has tools of its own, and Peer2Peer is chat only.
+                if (canUseAgent && !this.peer2peer && !this.isDesktopApp && window.mcpBrowserClient && !window.desktop?.isElectron) {
+                    toolSchemas = [...toolSchemas, ...WEB_TOOLS.filter(web => !toolSchemas.some(tool => tool.name === web.name))];
+                }
+
                 const localTools = canUseAgent && !this.peer2peer ? await this.desktopTools() : null;
                 if (localTools) {
                     toolSchemas = [...localTools.schemas, ...toolSchemas.filter(tool => !localTools.has(tool.name))];
