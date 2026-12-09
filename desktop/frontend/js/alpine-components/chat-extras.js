@@ -181,20 +181,33 @@ export function chatExtras(makeId) {
         },
 
         toggleReadAloud(message) {
+            const synth = window.speechSynthesis;
             const stopping = this.speakingMessageId === message.id;
-            window.speechSynthesis.cancel();
+            // iPhone Safari stays silent when speak() comes right after cancel(), so cancel only what is playing.
+            if (synth.speaking || synth.pending) synth.cancel();
             this.speakingMessageId = null;
             if (stopping) return;
             // Code is not worth hearing; drop fenced blocks and markdown marks.
             const text = messagePlainText(message).replace(/```[\s\S]*?```/g, ' ').replace(/[*_#`>|]/g, '');
-            const utterance = new SpeechSynthesisUtterance(text);
-            const done = () => {
-                if (this.speakingMessageId === message.id) this.speakingMessageId = null;
-            };
-            utterance.onend = done;
-            utterance.onerror = done;
-            this.speakingMessageId = message.id;
-            window.speechSynthesis.speak(utterance);
+            // Short pieces: iPhone and Chrome stop long utterances part way.
+            const pieces = text.match(/[^.!?\n]+[.!?]*\s*/g)?.map(piece => piece.trim()).filter(Boolean) || [];
+            if (!pieces.length) return;
+            const lang = document.documentElement.lang || navigator.language || 'en-US';
+            const voice = synth.getVoices().find(v => v.lang.replace('_', '-').toLowerCase().startsWith(lang.slice(0, 2).toLowerCase()));
+            const id = message.id;
+            this.speakingMessageId = id;
+            pieces.forEach((piece, index) => {
+                const utterance = new SpeechSynthesisUtterance(piece);
+                utterance.lang = voice?.lang || lang;
+                if (voice) utterance.voice = voice;
+                const done = () => {
+                    if (this.speakingMessageId === id && (index === pieces.length - 1 || utterance.failed)) this.speakingMessageId = null;
+                };
+                utterance.onend = done;
+                utterance.onerror = () => { utterance.failed = true; done(); };
+                synth.speak(utterance);
+            });
+            if (synth.paused) synth.resume();
         },
 
         toggleVoiceInput() {

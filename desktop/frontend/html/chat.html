@@ -7,6 +7,7 @@
     <meta http-equiv="Expires" content="0">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <meta name="mobile-web-app-capable" content="yes">
+    <meta name="format-detection" content="telephone=no">
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="black">
     <meta name="apple-mobile-web-app-title" content="Chat UCY">
@@ -25,10 +26,10 @@
     </script>
 
     <!-- Design System -->
-    <link href="../css/design-system.css?v=12091427" rel="stylesheet">
+    <link href="../css/design-system.css?v=12092037" rel="stylesheet">
 
     <!-- Tailwind CSS - Local compiled version -->
-    <link href="../dist/output.css?v=12091427" rel="stylesheet">
+    <link href="../dist/output.css?v=12092037" rel="stylesheet">
     
     <!-- Alpine.js from CDN for Electron compatibility -->
     <!-- Component registration happens BEFORE Alpine starts -->
@@ -42,12 +43,12 @@
     </script>
     
     <!-- Font Awesome for icons -->
-    <link href="../vendor/fontawesome/css/all.min.css?v=12091427" rel="stylesheet">
+    <link href="../vendor/fontawesome/css/all.min.css?v=12092037" rel="stylesheet">
     
     <!-- Marked.js for Markdown parsing -->
-    <script src="../vendor/dompurify/purify.min.js?v=12091427"></script>
-    <script src="../js/safe-html.js?v=12091427"></script>
-    <script src="../vendor/marked/marked.umd.js?v=12091427"></script>
+    <script src="../vendor/dompurify/purify.min.js?v=12092037"></script>
+    <script src="../js/safe-html.js?v=12092037"></script>
+    <script src="../vendor/marked/marked.umd.js?v=12092037"></script>
 
     <!-- KaTeX, highlight.js, mammoth and PDF.js are fetched when first needed: js/lazy-libs.js -->
     
@@ -61,12 +62,27 @@
             -webkit-text-size-adjust: 100%;
         }
 
-        @supports (-webkit-touch-callout: none) {
-            #input-area textarea,
-            #input-area input,
-            #input-area select {
-                font-size: 16px;
-            }
+        /* On a phone the sidebar is a drawer over the whole screen: it and its dimming layer sit above
+           the header (z-index 50), not under it. */
+        @media (max-width: 1023px) {
+            #app-sidebar-overlay { z-index: 60; }
+            #app-sidebar { z-index: 70; }
+            /* Tapping the dimmed page closes it, so the close button is not needed. */
+            .sidebar-close-row { display: none !important; }
+        }
+
+        /* The composer's buttons share one row on a phone: Peer2Peer is its icon (it turns accent
+           coloured when on), and a long model name is cut with an ellipsis. */
+        @media (max-width: 640px) {
+            .composer-toolbar { flex-wrap: nowrap !important; gap: 6px !important; margin-top: 8px !important; padding-top: 8px !important; }
+            .composer-toolbar > [data-tour="composer-models"] { flex: 1 1 auto; flex-wrap: nowrap !important; gap: 6px !important; }
+            .composer-toolbar > [data-tour="composer-models"] > .relative { min-width: 0; }
+            .composer-toolbar > [data-tour="composer-context"] { flex: 0 0 auto; flex-wrap: nowrap !important; gap: 6px !important; }
+            .composer-model-name { max-width: 30vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+            .p2p-label { display: none; }
+            .composer-toolbar .ds-btn { min-height: 36px; }
+            .composer-p2p { width: 36px; min-width: 36px; padding: 0 !important; justify-content: center; }
+            .composer-toolbar > [data-tour="composer-models"] > .relative > .ds-btn { max-width: 100%; min-width: 0; }
         }
 
         [x-cloak] { display: none !important; }
@@ -330,6 +346,12 @@
         }
         .md-content hr { border: none; border-top: 1px solid var(--border); margin: 0.8em 0; }
         .md-content table { width: 100%; border-collapse: collapse; margin: 0.6em 0; font-size: 0.85em; }
+        /* The chat column may be narrower than its widest line: long words and links wrap, and code,
+           tables and formulas scroll inside the message, instead of widening the whole page. */
+        main.flex-1 { min-width: 0; }
+        .md-content { min-width: 0; overflow-wrap: anywhere; }
+        .md-content table { display: block; max-width: 100%; overflow-x: auto; }
+        .md-content th, .md-content td { overflow-wrap: normal; }
         .md-content th { background: rgba(106,66,194,0.08); font-weight: 600; }
         .md-content th, .md-content td { border: 1px solid var(--border); padding: 6px 10px; text-align: left; }
         .md-content .katex-display { overflow-x: auto; overflow-y: hidden; padding: 0.2em 0; }
@@ -561,129 +583,59 @@
             }
         }
 
+        .sidebar-lab { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 2px 4px 0; }
+        .sidebar-about { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; font-size: 0.78rem; color: var(--muted); text-decoration: none; }
+        .sidebar-about:hover { color: var(--accent); }
+        .sidebar-lab img { display: block; height: 34px; width: auto; object-fit: contain; }
+        [data-theme="dark"] .sidebar-lab img { filter: invert(1) hue-rotate(180deg); }
+
+        /* The workspace page: its name and icon as a heading, then cards for instructions, files and defaults */
         .workspace-details-screen {
             background: var(--bg);
-            padding: 60px 20px calc(var(--chat-input-offset) + 16px);
+            padding: 64px 20px calc(var(--chat-composer-height) + var(--chat-input-offset) + 24px);
         }
-
-        .workspace-details-panel {
-            max-width: 1020px;
-            margin: 0 auto;
-            border: 1px solid var(--border);
-            border-radius: 14px;
-            background: var(--surface-elevated);
-            overflow: hidden;
-            display: flex;
-            flex-direction: column;
-            box-shadow: 0 10px 34px rgba(106,66,194,0.08);
-            max-height: calc(var(--chat-vh) - var(--chat-input-offset) - 88px);
-        }
-
-        .workspace-details-header {
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            gap: 12px;
-            padding: 12px 14px;
-            border-bottom: 1px solid color-mix(in srgb, var(--border) 78%, transparent);
-            background: color-mix(in srgb, var(--surface-elevated) 90%, var(--accent) 10%);
-        }
-
-        .workspace-details-header-grid {
-            flex: 1;
-            min-width: 0;
-            display: grid;
-            grid-template-columns: 42px 36px minmax(160px, 1fr) minmax(160px, 0.9fr);
-            gap: 8px;
-            align-items: center;
-        }
-
-        .workspace-details-description {
-            min-width: 0;
-        }
-
-        .workspace-details-body {
-            flex: 1;
-            min-height: 0;
-            overflow: auto;
-            padding: 12px 14px 10px;
-            display: grid;
-            grid-template-columns: minmax(0, 1.08fr) minmax(0, 0.92fr);
-            gap: 14px;
-            align-items: start;
-        }
-
-        .workspace-details-actions {
-            display: grid;
-            grid-template-columns: 1fr 1fr;
-            gap: 8px;
-            padding: 0 14px 14px;
-            border-top: 1px solid color-mix(in srgb, var(--border) 72%, transparent);
-        }
+        .ws-page { max-width: 980px; margin: 0 auto; display: grid; gap: var(--space-4); }
+        .ws-head { display: flex; align-items: flex-start; gap: var(--space-4); }
+        .ws-badge { position: relative; flex: none; width: 56px; height: 56px; border-radius: 14px; }
+        .ws-emoji { width: 100%; height: 100%; padding: 0; border: 0; border-radius: inherit; background: transparent; text-align: center; font-size: 1.6rem; line-height: 1; }
+        .ws-color { position: absolute; right: -6px; bottom: -6px; width: 22px; height: 22px; padding: 0; overflow: hidden; border: 2px solid var(--bg); border-radius: 50%; background: none; cursor: pointer; }
+        .ws-color::-webkit-color-swatch-wrapper { padding: 0; }
+        .ws-color::-webkit-color-swatch { border: 0; border-radius: 50%; }
+        .ws-color::-moz-color-swatch { border: 0; border-radius: 50%; }
+        .ws-heading { flex: 1; min-width: 0; display: grid; gap: 2px; }
+        .ws-title, .ws-description { width: 100%; padding: 2px 0; border: 0; border-bottom: 1px solid transparent; border-radius: 0; background: transparent; box-sizing: border-box; }
+        .ws-title { font-family: var(--font-heading); font-size: 1.6rem; font-weight: 600; color: var(--text-strong); }
+        .ws-description { font-size: 0.9rem; color: var(--muted); }
+        .ws-title, .ws-description { text-overflow: ellipsis; }
+        .ws-title:hover, .ws-title:focus, .ws-description:hover, .ws-description:focus { border-bottom-color: var(--border); outline: none; }
+        .ws-tools { display: flex; justify-content: flex-end; gap: var(--space-2); }
+        .ws-grid { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: var(--space-4); align-items: start; }
+        .ws-stack { display: grid; gap: var(--space-4); min-width: 0; }
+        .ws-card { min-width: 0; display: grid; gap: var(--space-3); padding: var(--space-4); border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-elevated); }
+        .ws-card-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); }
+        .ws-card h2 { margin: 0; font-family: var(--font-heading); font-size: 1rem; font-weight: 600; color: var(--text-strong); }
+        .ws-hint { margin: 0; font-size: 0.8rem; color: var(--muted); }
+        .ws-card textarea, .ws-card select { width: 100%; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); color: var(--text); font-size: 0.85rem; box-sizing: border-box; }
+        .ws-instructions { min-height: 240px; line-height: 1.5; resize: vertical; }
+        .ws-file { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-2) 0; border-bottom: 1px solid var(--border); }
+        .ws-file-name { min-width: 0; flex: 1; }
+        .ws-file-name div:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.85rem; color: var(--text); }
+        .ws-file-name div:last-child { font-size: 0.72rem; color: var(--muted); }
+        .ws-meter { height: 6px; overflow: hidden; border-radius: 3px; background: color-mix(in srgb, var(--accent) 14%, transparent); }
+        .ws-meter > span { display: block; height: 100%; background: var(--accent); }
+        .ws-rows > div { display: flex; justify-content: space-between; gap: var(--space-3); padding: 6px 0; border-bottom: 1px solid var(--border); font-size: 0.8rem; }
+        .ws-more > summary { cursor: pointer; font-size: 0.8rem; color: var(--accent); }
 
         @media (max-width: 900px) {
-            .workspace-details-header-grid {
-                grid-template-columns: 42px 36px minmax(0, 1fr);
-            }
-
-            .workspace-details-description {
-                grid-column: 1 / -1;
-            }
-
-            .workspace-details-body {
-                grid-template-columns: 1fr;
-            }
-
-            .workspace-details-right {
-                grid-column: 1 !important;
-                grid-row: auto !important;
-            }
+            .ws-grid { grid-template-columns: 1fr; }
         }
 
         @media (max-width: 640px) {
             .workspace-details-screen {
-                padding: 56px 12px calc(var(--chat-input-offset) + 12px);
+                padding: 56px 12px calc(var(--chat-composer-height) + var(--chat-input-offset) + 20px);
             }
-
-            .workspace-details-panel {
-                max-height: calc(var(--chat-vh) - var(--chat-input-offset) - 72px);
-                border-radius: 12px;
-            }
-
-            .workspace-details-header {
-                align-items: flex-start;
-                padding: 10px 10px 12px;
-            }
-
-            .workspace-details-header-grid {
-                grid-template-columns: 42px minmax(0, 1fr) 36px;
-            }
-
-            .workspace-details-header-grid > :nth-child(2) {
-                grid-column: 3;
-                grid-row: 1;
-                justify-self: end;
-            }
-
-            .workspace-details-header-grid > :nth-child(3) {
-                grid-column: 2 / 4;
-                grid-row: 1;
-            }
-
-            .workspace-details-description {
-                grid-column: 1 / -1;
-                grid-row: 2;
-            }
-
-            .workspace-details-body {
-                padding: 10px 10px 8px;
-                gap: 12px;
-            }
-
-            .workspace-details-actions {
-                grid-template-columns: 1fr;
-                padding: 0 10px 10px;
-            }
+            .ws-title { font-size: 1.3rem; }
+            .ws-tools .ds-btn { flex: 1; justify-content: center; }
 
             .composer-thinking-label,
             .composer-thinking-switch {
@@ -1383,6 +1335,7 @@
 
     <!-- Mobile Overlay -->
     <div 
+        id="app-sidebar-overlay"
         x-show="sidebarOpen"
         @click="sidebarOpen = false"
         x-transition:enter="transition ease-out duration-200"
@@ -1555,7 +1508,7 @@
 
                 <!-- Sidebar Header -->
                 <div style="padding:calc(12px + env(safe-area-inset-top, 0px) + 14px) 12px 12px; border-bottom:1px solid var(--border); flex-shrink:0; display:grid; gap:8px; position:sticky; top:0; z-index:15; background:var(--surface-elevated);">
-                    <div style="display:flex; align-items:center; justify-content:flex-end; gap:8px;">
+                    <div class="sidebar-close-row" style="display:flex; align-items:center; justify-content:flex-end; gap:8px;">
                         <button @click="sidebarOpen = false" class="ds-icon-btn" style="width:28px; height:28px; color:#ff2d2d; border-color:rgba(255,45,45,0.28); background:rgba(255,45,45,0.06);" title="Collapse sidebar" onmouseover="this.style.background='rgba(255,45,45,0.14)'" onmouseout="this.style.background='rgba(255,45,45,0.06)'">
                             <i class="fas fa-chevron-left" style="font-size:0.72rem;"></i>
                         </button>
@@ -1571,7 +1524,7 @@
                             x-model="sidebarSearchQuery"
                             class="gpt-search-input"
                             type="text"
-                            placeholder="Search chats or workspaces"
+                            placeholder="Search chats"
                             aria-label="Search chats">
                         <button
                             x-show="sidebarSearchQuery"
@@ -1800,6 +1753,13 @@
                             title="Configure MCP servers">
                             <i class="fas fa-gear"></i> Settings
                         </button>
+                        <!-- About and the lab. When the new lab website goes live, change the address in the DMSL link below (and on the About page). -->
+                        <div class="sidebar-lab">
+                            <a href="/about/" target="_blank" rel="noopener" class="sidebar-about"><i class="fas fa-circle-info"></i> About</a>
+                            <a href="https://dmsl.cs.ucy.ac.cy/" target="_blank" rel="noopener" title="Data Management Systems Laboratory, University of Cyprus" aria-label="DMSL, University of Cyprus">
+                                <img src="../img/dmsllogobig.png" alt="DMSL @ UCY">
+                            </a>
+                        </div>
                     </div>
                 </div>
             </div>
@@ -1859,8 +1819,8 @@
                                 <div class="ds-dropdown-version">v1.2</div>
                                 <a href="/"><i class="fas fa-home" style="width:14px;"></i> Home</a>
                                 <a href="/llmms.html"><i class="fas fa-route" style="width:14px;"></i> LLM-MS</a>
-                                <a href="/privacy.html"><i class="fas fa-lock" style="width:14px;"></i> Privacy</a>
-                                <a href="/terms.html"><i class="fas fa-file-alt" style="width:14px;"></i> Terms</a>
+                                <a href="/about/privacy/"><i class="fas fa-lock" style="width:14px;"></i> Privacy</a>
+                                <a href="/about/terms/"><i class="fas fa-file-alt" style="width:14px;"></i> Terms</a>
                                 <button @click="open = false; sidebarOpen = true"><i class="fas fa-comments" style="width:14px;"></i><span>Open chats</span></button>
                                 <button @click="open = false; localRagManagerOpen = true"><i class="fas fa-folder-open" style="width:14px;"></i><span>Open files</span></button>
                                 <div class="ds-dropdown-menu-divider"></div>
@@ -1894,150 +1854,81 @@
                 x-transition:leave-start="opacity-100 translate-x-0"
                 x-transition:leave-end="opacity-0 translate-x-2"
                 class="flex-1 overflow-y-auto scrollbar-hidden workspace-details-screen">
-                <div class="workspace-details-panel">
-                <div class="workspace-details-header">
-                    <div class="workspace-details-header-grid">
-                            <input
-                                :value="getCurrentWorkspace()?.icon || ''"
-                                @input="updateCurrentWorkspaceMeta({ icon: $event.target.value })"
-                                placeholder="🙂"
-                                aria-label="Workspace emoji"
-                                style="width:42px; height:42px; padding:0; text-align:center; border:1px solid color-mix(in srgb, var(--border) 84%, transparent); border-radius:12px; background:color-mix(in srgb, var(--surface) 94%, transparent); color:var(--text); font-size:1rem; box-sizing:border-box;">
-                            <input
-                                :value="getCurrentWorkspace()?.color || '#6a42c2'"
-                                @input="updateCurrentWorkspaceMeta({ color: $event.target.value })"
-                                type="color"
-                                aria-label="Workspace color"
-                                style="width:36px; height:36px; border:1px solid color-mix(in srgb, var(--border) 84%, transparent); border-radius:10px; background:var(--surface-elevated); padding:2px; box-sizing:border-box;">
-                            <input
-                                :value="getCurrentWorkspace()?.name || ''"
-                                @input="updateCurrentWorkspaceMeta({ name: $event.target.value })"
-                                placeholder="Workspace name"
-                                aria-label="Workspace name"
-                                style="width:100%; height:42px; padding:0 12px; border:1px solid color-mix(in srgb, var(--border) 84%, transparent); border-radius:12px; background:color-mix(in srgb, var(--surface) 94%, transparent); color:var(--text-strong); font-size:0.84rem; font-weight:600; box-sizing:border-box;">
-                            <input
-                            :value="getCurrentWorkspace()?.description || ''"
-                            @input="updateCurrentWorkspaceMeta({ description: $event.target.value })"
-                            aria-label="Workspace description"
-                            class="workspace-details-description"
-                            style="width:100%; height:42px; border:1px solid color-mix(in srgb, var(--border) 84%, transparent); border-radius:12px; background:color-mix(in srgb, var(--surface) 94%, transparent); color:var(--text); font-size:0.74rem; padding:0 12px; box-sizing:border-box;"
-                            placeholder="Short description...">
+                <div class="ws-page">
+                    <header class="ws-head">
+                        <div class="ws-badge" :style="`background:${getCurrentWorkspace()?.color || '#6a42c2'}`">
+                            <input class="ws-emoji" :value="getCurrentWorkspace()?.icon || ''" @input="updateCurrentWorkspaceMeta({ icon: $event.target.value })"
+                                   placeholder="🙂" maxlength="4" aria-label="Workspace emoji">
+                            <input class="ws-color" type="color" :value="getCurrentWorkspace()?.color || '#6a42c2'" @input="updateCurrentWorkspaceMeta({ color: $event.target.value })"
+                                   aria-label="Workspace colour" title="Colour">
+                        </div>
+                        <div class="ws-heading">
+                            <input class="ws-title keep-size" :value="getCurrentWorkspace()?.name || ''" @input="updateCurrentWorkspaceMeta({ name: $event.target.value })"
+                                   placeholder="Workspace name" aria-label="Workspace name">
+                            <input class="ws-description" :value="getCurrentWorkspace()?.description || ''" @input="updateCurrentWorkspaceMeta({ description: $event.target.value })"
+                                   placeholder="Add a short description" aria-label="Workspace description">
+                        </div>
+                        <button @click="closeWorkspaceDetails()" class="ds-icon-btn" style="width:36px; height:36px; flex-shrink:0;" title="Close workspace" aria-label="Close workspace">
+                            <i class="fas fa-xmark" style="font-size:0.8rem;"></i>
+                        </button>
+                    </header>
+
+                    <div class="ws-tools">
+                        <button @click="exportCurrentWorkspace()" class="ds-btn" style="text-transform:none; letter-spacing:0.02em;"><i class="fas fa-download"></i> Export</button>
+                        <button @click="$refs.workspaceImportInput.click()" class="ds-btn" style="text-transform:none; letter-spacing:0.02em;"><i class="fas fa-upload"></i> Import</button>
                     </div>
-                    <button @click="closeWorkspaceDetails()" class="ds-icon-btn" style="width:32px; height:32px; flex-shrink:0;" title="Close workspace details">
-                        <i class="fas fa-xmark" style="font-size:0.8rem;"></i>
-                    </button>
-                </div>
 
-                <div class="custom-scrollbar workspace-details-body">
-                    <section x-show="false" style="display:none;">
-                        <div style="font-size:0.64rem; letter-spacing:0.12em; text-transform:uppercase; color:var(--muted); margin-bottom:6px;">Workspace Details</div>
-                        <div style="border:1px solid var(--border); border-radius:8px; padding:8px; display:grid; gap:8px;">
-                            <div style="display:flex; align-items:center; gap:8px;">
-                                <input
-                                    :value="getCurrentWorkspace()?.icon || ''"
-                                    @input="updateCurrentWorkspaceMeta({ icon: $event.target.value })"
-                                    placeholder="🙂"
-                                    style="width:52px; padding:7px 6px; text-align:center; border:1px solid var(--border); border-radius:8px; background:transparent; color:var(--text); font-size:0.9rem; box-sizing:border-box;">
-                                <input
-                                    :value="getCurrentWorkspace()?.name || ''"
-                                    @input="updateCurrentWorkspaceMeta({ name: $event.target.value })"
-                                    placeholder="Workspace name"
-                                    style="flex:1; min-width:0; padding:7px 8px; border:1px solid var(--border); border-radius:8px; background:transparent; color:var(--text); font-size:0.76rem; box-sizing:border-box;">
-                                <input
-                                    :value="getCurrentWorkspace()?.color || '#6a42c2'"
-                                    @input="updateCurrentWorkspaceMeta({ color: $event.target.value })"
-                                    type="color"
-                                    style="width:36px; height:36px; border:1px solid var(--border); border-radius:8px; background:var(--surface-elevated); padding:2px; box-sizing:border-box;">
-                            </div>
-                            <textarea
-                                :value="getCurrentWorkspace()?.description || ''"
-                                @input="updateCurrentWorkspaceMeta({ description: $event.target.value })"
-                                rows="2"
-                                style="width:100%; border:1px solid var(--border); border-radius:8px; background:transparent; color:var(--text); font-size:0.72rem; line-height:1.35; padding:8px; resize:vertical; box-sizing:border-box;"
-                                placeholder="Short description..."></textarea>
-                        </div>
-                    </section>
+                    <div class="ws-grid">
+                        <section class="ws-card">
+                            <div class="ws-card-head"><h2>Instructions</h2></div>
+                            <p class="ws-hint">Sent to the model with every chat in this workspace.</p>
+                            <textarea class="ws-instructions" :value="getCurrentWorkspace()?.pinnedNote || ''" @input="updateCurrentWorkspacePinnedNote($event.target.value)"
+                                      placeholder="For example: answer briefly, and always cite the files." aria-label="Workspace instructions"></textarea>
+                        </section>
 
-                    <section style="grid-column:1; grid-row:1; padding:4px 0 8px;">
-                        <div style="display:flex; align-items:center; justify-content:space-between; gap:12px; padding:2px 0 10px; border-bottom:1px solid color-mix(in srgb, var(--border) 72%, transparent);">
-                            <div style="display:grid; gap:4px; min-width:0;">
-                                <div style="font-size:0.64rem; letter-spacing:0.12em; text-transform:uppercase; color:var(--muted);">Resources</div>
-                                <div style="font-size:0.73rem; color:var(--text); display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
-                                    <span x-text="`${getWorkspaceFiles().length} files`"></span>
-                                    <span style="color:var(--muted);">•</span>
-                                    <span x-text="getCurrentWorkspace()?.pinnedNote?.trim() ? 'instructions ready' : 'instructions empty'" style="color:var(--muted);"></span>
+                        <div class="ws-stack">
+                            <section class="ws-card">
+                                <div class="ws-card-head">
+                                    <h2>Files</h2>
+                                    <button @click="$refs.workspaceFileInput.click()" class="ds-btn" style="text-transform:none; letter-spacing:0.02em;"><i class="fas fa-file-circle-plus"></i> Upload</button>
                                 </div>
-                            </div>
-                            <div style="display:flex; align-items:center; gap:8px; flex-shrink:0;">
-                                <button @click="openWorkspaceResourcesModal()" class="ds-btn" style="font-size:0.68rem; padding:6px 10px; text-transform:none; letter-spacing:0.02em;">
-                                    <i class="fas fa-sliders"></i> Manage
-                                </button>
-                            </div>
-                        </div>
-                    </section>
+                                <div>
+                                    <template x-for="file in getWorkspaceFiles()" :key="file.id">
+                                        <div class="ws-file">
+                                            <i class="fas fa-file" style="color:var(--muted);"></i>
+                                            <div class="ws-file-name"><div x-text="file.name"></div><div x-text="formatBytes(file.size || 0)"></div></div>
+                                            <button @click="downloadWorkspaceFile(file.id)" class="ds-icon-btn" style="width:32px; height:32px; border:none; background:transparent;" title="Download file" aria-label="Download file"><i class="fas fa-download" style="font-size:0.7rem;"></i></button>
+                                            <button @click="removeWorkspaceFile(file.id)" class="ds-icon-btn" style="width:32px; height:32px; border:none; background:transparent; color:var(--muted);" title="Remove file" aria-label="Remove file"><i class="fas fa-xmark" style="font-size:0.7rem;"></i></button>
+                                        </div>
+                                    </template>
+                                    <p class="ws-hint" x-show="getWorkspaceFiles().length === 0">No files yet.</p>
+                                </div>
+                                <div style="display:grid; gap:6px;">
+                                    <div class="ws-meter"><span :style="`width:${Math.min(100, getWorkspaceStorageLimit() ? 100 * getWorkspaceStorageUsage() / getWorkspaceStorageLimit() : 0)}%`"></span></div>
+                                    <div class="ws-hint"><span x-text="formatBytes(getWorkspaceStorageUsage())"></span> of <span x-text="formatBytes(getWorkspaceStorageLimit())"></span> used</div>
+                                </div>
+                                <details class="ws-more">
+                                    <summary>Storage details</summary>
+                                    <div class="ws-rows" style="margin-top:6px;">
+                                        <div><span>Per file</span><span x-text="formatBytes(25 * 1024 * 1024)"></span></div>
+                                        <div><span>All workspaces</span><span><span x-text="formatBytes(getGlobalWorkspaceStorageUsage())"></span> / <span x-text="formatBytes(getGlobalStorageLimit())"></span></span></div>
+                                        <div x-show="storageInfo.loaded && storageInfo.quotaBytes"><span>Browser quota</span><span><span x-text="formatBytes(storageInfo.usedBytes)"></span> / <span x-text="formatBytes(storageInfo.quotaBytes)"></span></span></div>
+                                    </div>
+                                </details>
+                            </section>
 
-                    <section class="workspace-details-right" style="grid-column:2; grid-row:1 / span 2; padding:4px 0 8px;">
-                        <div style="display:grid; gap:12px;">
-                            <div>
-                                <div style="font-size:0.64rem; letter-spacing:0.12em; text-transform:uppercase; color:var(--muted); margin-bottom:6px;">Defaults</div>
-                                <select
-                                    @change="setCurrentWorkspaceDefaultModel($event.target.value)"
-                                    style="width:100%; border:1px solid color-mix(in srgb, var(--border) 84%, transparent); border-radius:10px; background:color-mix(in srgb, var(--surface) 94%, transparent); color:var(--text); font-size:0.73rem; padding:8px 10px; box-sizing:border-box;">
-                                    <option value="">Default model: none</option>
+                            <section class="ws-card">
+                                <div class="ws-card-head"><h2>Defaults</h2></div>
+                                <label class="ws-hint" for="ws-default-model">Model for new chats in this workspace</label>
+                                <select id="ws-default-model" @change="setCurrentWorkspaceDefaultModel($event.target.value)">
+                                    <option value="">None</option>
                                     <template x-for="model in availableModels" :key="model.id">
                                         <option :selected="(getCurrentWorkspace()?.defaultModel || '') === model.id" :value="model.id" x-text="model.displayName"></option>
                                     </template>
                                 </select>
-                                <div style="margin-top:7px; font-size:0.69rem; line-height:1.45; color:var(--muted);">
-                                    New chats in this workspace use this model automatically.
-                                </div>
-                            </div>
-
-                            <div>
-                                <div style="font-size:0.64rem; letter-spacing:0.12em; text-transform:uppercase; color:var(--muted); margin-bottom:6px;">Storage</div>
-                                <div style="display:grid; gap:7px; font-size:0.7rem; color:var(--text);">
-                                    <div style="display:flex; justify-content:space-between; gap:8px; padding:5px 0; border-bottom:1px solid color-mix(in srgb, var(--border) 72%, transparent);">
-                                        <span>Per file</span>
-                                        <span x-text="formatBytes(25 * 1024 * 1024)"></span>
-                                    </div>
-                                    <div style="display:flex; justify-content:space-between; gap:8px; padding:5px 0; border-bottom:1px solid color-mix(in srgb, var(--border) 72%, transparent);">
-                                        <span>This workspace</span>
-                                        <span><span x-text="formatBytes(getWorkspaceStorageUsage())"></span> / <span x-text="formatBytes(getWorkspaceStorageLimit())"></span></span>
-                                    </div>
-                                    <div style="display:flex; justify-content:space-between; gap:8px; padding:5px 0; border-bottom:1px solid color-mix(in srgb, var(--border) 72%, transparent);">
-                                        <span>All workspaces</span>
-                                        <span><span x-text="formatBytes(getGlobalWorkspaceStorageUsage())"></span> / <span x-text="formatBytes(getGlobalStorageLimit())"></span></span>
-                                    </div>
-                                    <div x-show="storageInfo.loaded && storageInfo.quotaBytes" style="display:flex; justify-content:space-between; gap:8px; padding:5px 0; color:var(--muted);">
-                                        <span>Browser quota</span>
-                                        <span><span x-text="formatBytes(storageInfo.usedBytes)"></span> / <span x-text="formatBytes(storageInfo.quotaBytes)"></span></span>
-                                    </div>
-                                </div>
-                            </div>
+                            </section>
                         </div>
-                    </section>
-
-                    <section style="grid-column:1; grid-row:2; padding:0;">
-                        <div style="display:grid; gap:6px; padding-top:0;">
-                            <div style="font-size:0.64rem; letter-spacing:0.12em; text-transform:uppercase; color:var(--muted);">Workspace</div>
-                            <div style="font-size:0.72rem; line-height:1.45; color:var(--muted);">
-                                <span x-text="(getCurrentWorkspace()?.description || '').trim() || 'Add a short description above so this workspace has a clear purpose.'"></span>
-                            </div>
-                            <div style="font-size:0.72rem; line-height:1.45; color:var(--muted);">
-                                Export or import the whole workspace, including chats, files, and instructions.
-                            </div>
-                        </div>
-                    </section>
-                </div>
-
-                <div class="workspace-details-actions">
-                    <button @click="exportCurrentWorkspace()" class="ds-btn" style="justify-content:center; font-size:0.66rem; padding:7px;">
-                        <i class="fas fa-download"></i> Export
-                    </button>
-                    <button @click="$refs.workspaceImportInput.click()" class="ds-btn" style="justify-content:center; font-size:0.66rem; padding:7px;">
-                        <i class="fas fa-upload"></i> Import
-                    </button>
-                </div>
+                    </div>
                 </div>
             </div>
             
@@ -2261,7 +2152,7 @@
                         
                         <!-- Bottom Controls -->
                         <!-- Toolbar -->
-                        <div style="display:flex; align-items:center; gap:8px; margin-top:12px; padding-top:12px; border-top:1px solid var(--border); flex-wrap:wrap;">
+                        <div class="composer-toolbar" style="display:flex; align-items:center; gap:8px; margin-top:12px; padding-top:12px; border-top:1px solid var(--border); flex-wrap:wrap;">
 
                             <div data-tour="composer-models" style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; min-width:0;">
                                 <!-- Model Selector -->
@@ -2271,7 +2162,7 @@
                                         class="ds-btn"
                                         style="font-size:0.8rem; padding:6px 12px; border-color:var(--accent); color:var(--accent); gap:6px; text-transform:none; letter-spacing:normal;">
                                         <span x-show="modelsLoading && !availableModels.length" class="bone" style="width:96px; height:12px;" aria-label="Loading models"></span>
-                                        <span x-show="!modelsLoading || availableModels.length" x-text="getSelectedModelName()"></span>
+                                        <span class="composer-model-name" x-show="!modelsLoading || availableModels.length" x-text="getSelectedModelName()"></span>
                                         <i class="fas fa-chevron-down" style="font-size:0.6rem;"></i>
                                     </button>
                                     <div
@@ -2322,10 +2213,10 @@
                                     <i class="fas fa-brain" style="font-size:0.65rem;"></i>
                                     <span style="min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" x-text="thinkingToggleLabel()"></span>
                                 </button>
-                                <button type="button" class="ds-btn plain-btn" @click="togglePeer2Peer()" :aria-pressed="peer2peer"
+                                <button type="button" class="ds-btn plain-btn composer-p2p" @click="togglePeer2Peer()" :aria-pressed="peer2peer"
                                     :style="peer2peer ? 'border-color:var(--accent); color:var(--accent);' : ''"
                                     title="Ask the LLMMS+ peer-to-peer network">
-                                    <i class="fas fa-project-diagram" aria-hidden="true"></i> <span x-text="peer2peer ? 'Peer2Peer On' : 'Peer2Peer'"></span>
+                                    <i class="fas fa-project-diagram" aria-hidden="true"></i> <span class="p2p-label" x-text="peer2peer ? 'Peer2Peer On' : 'Peer2Peer'"></span>
                                 </button>
                                 <!-- Desktop app only: the settings of the node inside it -->
                                 <template x-if="isDesktopApp">
@@ -2814,8 +2705,8 @@
     </script>
 
     <!-- MCP Browser Client for Web Mode (Remote MCP servers only) -->
-    <script src="../js/mcp-browser-client.js?v=12091427"></script>
-    <script src="../js/mcp-config-manager.js?v=12091427"></script>
+    <script src="../js/mcp-browser-client.js?v=12092037"></script>
+    <script src="../js/mcp-config-manager.js?v=12092037"></script>
     
     <!-- Agent Integration (Electron + Web unified interface) -->
     <script type="module">
@@ -2952,17 +2843,6 @@
                                 Enter the service root URL. The adapter will append any provider-specific endpoint paths automatically.
                             </div>
                             <div style="display:grid; gap:8px;">
-                                <div style="display:flex; align-items:stretch; gap:8px;">
-                                    <select x-model="mcpConfigModal.llmProviderType"
-                                        style="flex:1; min-width:0; padding:8px 10px; background:var(--surface-elevated); border:1px solid var(--border); border-radius:10px; font-size:0.82rem; color:var(--text); outline:none; box-sizing:border-box;">
-                                        <option value="openai-compatible">OpenAI-Compatible</option>
-                                        <option value="ollama">Ollama</option>
-                                        <option value="anthropic-compatible">Anthropic-Compatible</option>
-                                    </select>
-                                    <button @click="mcpConfigModal.detectLLMProvider({ force: true })" class="ds-btn" style="font-size:0.74rem; padding:0 12px; justify-content:center; flex-shrink:0;">
-                                        <i class="fas fa-search" style="margin-right:5px; font-size:0.68rem;"></i>Detect
-                                    </button>
-                                </div>
                                 <input
                                     type="text"
                                     x-model="mcpConfigModal.llmBaseUrl"
@@ -2997,17 +2877,10 @@
                                             </span>
                                         </template>
                                     </div>
-                                    <div x-show="mcpConfigModal.llmDetectedProviderType !== mcpConfigModal.llmProviderType" style="display:flex; align-items:center; justify-content:space-between; gap:10px; margin-top:8px;">
-                                        <div style="font-size:0.72rem; color:var(--muted); line-height:1.4;">
-                                            This URL is better matched by <span style="color:var(--text-strong); font-weight:600;" x-text="mcpConfigModal.getDetectedProviderLabel()"></span>.
-                                        </div>
-                                        <button @click="mcpConfigModal.applyDetectedProviderType()" class="ds-btn ds-btn--solid" style="font-size:0.72rem; padding:5px 10px; justify-content:center; flex-shrink:0;">
-                                            Apply Correct One
-                                        </button>
-                                    </div>
                                 </div>
                             </div>
                             <div style="display:flex; gap:8px; margin-top:10px;">
+                                <button @click="mcpConfigModal.detectLLMProvider({ force: true })" class="ds-btn" style="flex:1; font-size:0.78rem; padding:6px 0; justify-content:center;">Detect</button>
                                 <button @click="mcpConfigModal.saveLLMSettings()" class="ds-btn ds-btn--solid" style="flex:1; font-size:0.78rem; padding:6px 0; justify-content:center;">Save</button>
                                 <button @click="mcpConfigModal.resetLLMSettings()" class="ds-btn" style="flex:1; font-size:0.78rem; padding:6px 0; justify-content:center;">Reset Default</button>
                             </div>
@@ -3349,9 +3222,9 @@
             </div>
         </div>
     </div>
-<script src="../js/p2p-desktop.js?v=12091427"></script>
-    <script src="../js/p2p-models.js?v=12091427"></script>
-    <script src="../js/p2p-demo.js?v=12091427"></script>
-    <script src="../js/ds-theme.js?v=12091427"></script>
+<script src="../js/p2p-desktop.js?v=12092037"></script>
+    <script src="../js/p2p-models.js?v=12092037"></script>
+    <script src="../js/p2p-demo.js?v=12092037"></script>
+    <script src="../js/ds-theme.js?v=12092037"></script>
 </body>
 </html>

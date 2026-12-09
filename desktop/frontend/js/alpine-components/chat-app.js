@@ -675,6 +675,8 @@ function chatApp() {
                         providerType: this.llmProviderType
                     });
                     this.llmDetectedProviderType = result.providerType || '';
+                    // The type follows the detection; there is no manual choice.
+                    if (this.llmDetectedProviderType) this.llmProviderType = this.llmDetectedProviderType;
                     this.llmSupportedProviderTypes = Array.isArray(result.supportedTypes) ? result.supportedTypes : [];
                     this.llmDetectionSource = result.source || '';
                 } catch (error) {
@@ -685,10 +687,6 @@ function chatApp() {
                 } finally {
                     this.llmDetecting = false;
                 }
-            },
-            applyDetectedProviderType() {
-                if (!this.llmDetectedProviderType) return;
-                this.llmProviderType = this.llmDetectedProviderType;
             },
             getDetectedProviderLabel(providerType = this.llmDetectedProviderType) {
                 return providerType ? getProviderLabel(providerType) : '';
@@ -2622,6 +2620,12 @@ function chatApp() {
                 [workspaceId]: true
             };
             this.workspaceDetailsOpen = true;
+            this.closeSidebarOnPhone();
+        },
+
+        // The sidebar is a drawer over the page below the lg breakpoint: close it when a screen opens.
+        closeSidebarOnPhone() {
+            if (window.innerWidth < 1024) this.sidebarOpen = false;
         },
 
         closeWorkspaceDetails() {
@@ -2893,6 +2897,8 @@ function chatApp() {
             if (chatHistory) {
                 chatHistory.style.setProperty('--chat-composer-height', `${inputAreaHeight}px`);
             }
+            // The workspace page sits beside the chat list, so it reads the height from the root.
+            document.documentElement.style.setProperty('--chat-composer-height', `${inputAreaHeight}px`);
             messagesContainer.style.paddingBottom = `${inputAreaHeight + 20}px`;
         },
 
@@ -3777,6 +3783,7 @@ function chatApp() {
             };
             this.setWorkspaceFilter('workspace', newWorkspaceId);
             this.workspaceDetailsOpen = true;
+            this.closeSidebarOnPhone();
             this.persistAppState();
         },
 

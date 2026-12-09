@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="ChatUCY: an AI-powered assistant for seamless and engaging conversations, built at the University of Cyprus.">
+<title>ChatUCY — AI-Powered Assistant</title>
+<link rel="apple-touch-icon" href="/img/ios-icons/touch-icon-iphone.png">
+<link rel="icon" type="image/png" href="/img/logo.png">
+<script>try { var t = localStorage.getItem('chatucy-theme'); document.documentElement.dataset.theme = t === 'dark' ? 'dark' : 'light'; } catch (e) {}</script>
+<link rel="stylesheet" href="/vendor/fontawesome/css/all.min.css?v=12092034">
+<link rel="stylesheet" href="about.css?v=12091957">
+</head>
+<body id="page-top">
+<nav class="top">
+  <div class="wrap">
+    <a class="brand" href="#page-top"><img src="/assets/chatucy-brain-mark.webp" alt="">ChatUCY</a>
+    <ul>
+      <li><a href="/">Home</a></li>
+      <li><a href="#how-works">How it works</a></li>
+      <li><a href="#demo">Demo</a></li>
+      <li><a href="#about">About</a></li>
+      <li><a href="/about/publications/">Research</a></li>
+      <li><a href="#team">Team</a></li>
+      <li><a href="#contact">Contact</a></li>
+    </ul>
+    <div class="theme" role="group" aria-label="Theme">
+      <button type="button" data-theme-toggle="light">Light</button>
+      <button type="button" data-theme-toggle="dark">Dark</button>
+    </div>
+    <button type="button" class="menu-button" id="menu-button" aria-expanded="false" aria-controls="menu-panel" aria-label="Menu"><span></span><span></span><span></span></button>
+  </div>
+  <div class="menu-panel" id="menu-panel" hidden>
+        <a href="/">Home</a>
+        <a href="#how-works">How it works</a>
+        <a href="#demo">Demo</a>
+        <a href="#about">About</a>
+        <a href="/about/publications/">Research</a>
+        <a href="#team">Team</a>
+        <a href="#contact">Contact</a>
+  </div>
+</nav>
+
+<header class="hero">
+  <div class="wrap">
+    <img class="shot" src="img/app.png" alt="ChatUCY answering a question, with the model that answered shown above the reply" width="900" height="560">
+    <h1>ChatUCY</h1>
+    <p class="tag">An AI-powered assistant for seamless and engaging conversations, built at the University of Cyprus</p>
+    <hr class="star">
+    <div class="buttons">
+      <a class="btn solid" href="/"><img src="/assets/chatucy-brain-mark.webp" alt="">Start a Chat</a>
+      <a class="btn" href="/about/publications/">Research</a>
+      <a class="msbench" href="/modeldb/" title="MSbench: a benchmark catalogue of results for many language models" aria-label="Visit MSbench"><span><span class="ms">MS</span>bench</span></a>
+      <a class="myai" href="/myai/" title="myAI: map your documents on-device and ask questions with source citations" aria-label="Visit myAI">myAI</a>
+    </div>
+  </div>
+</header>
+
+<section id="how-works">
+  <div class="wrap">
+    <h2>How it works</h2>
+    <hr class="star">
+    <div class="cards">
+      <article class="card">
+        <div class="card-top"><i class="fas fa-brain" aria-hidden="true"></i><span>01</span></div>
+        <h3>Smart conversations</h3>
+        <p>Dynamic, context-aware interactions powered by state-of-the-art open-source AI models.</p>
+      </article>
+      <article class="card">
+        <div class="card-top"><i class="fas fa-shield-halved" aria-hidden="true"></i><span>02</span></div>
+        <h3>Privacy first</h3>
+        <p>ChatUCY keeps no data, no logs and no persistent sessions on the server. Your chat history stays in your browser.</p>
+      </article>
+      <article class="card">
+        <div class="card-top"><i class="fas fa-paper-plane" aria-hidden="true"></i><span>03</span></div>
+        <h3>Direct query forwarding</h3>
+        <p>Your question goes straight to a large language model for processing, without being stored.</p>
+      </article>
+      <article class="card">
+        <div class="card-top"><i class="fas fa-route" aria-hidden="true"></i><span>04</span></div>
+        <h3>Multiple AI agents</h3>
+        <p>Choose from several open-source models, or let LLM-MS route each query to the most suitable one.</p>
+      </article>
+      <article class="card">
+        <div class="card-top"><i class="fas fa-diagram-project" aria-hidden="true"></i><span>05</span></div>
+        <h3>Peer to peer</h3>
+        <p>Questions can be answered by models running on other machines in the network.</p>
+      </article>
+    </div>
+  </div>
+</section>
+
+<section id="demo" class="alt demo">
+  <div class="wrap">
+    <h2>Demo</h2>
+    <hr class="star">
+    <p>ChatUCY runs in any modern browser, on laptops and phones. Open it and ask a question.</p>
+    <div class="buttons"><a class="btn dark" href="/">Start a Chat</a></div>
+  </div>
+</section>
+
+<section id="about">
+  <div class="wrap lead">
+    <h2>About</h2>
+    <hr class="star">
+    <p>ChatUCY is an AI chatbot platform developed to assist users across various tasks, enabling smooth and natural interactions. Whether you are seeking information, assistance or just a conversation, ChatUCY provides intelligent and relevant responses.</p>
+    <p>ChatUCY has been developed by researchers and students at the <a href="http://dmsl.cs.ucy.ac.cy/">Data Management Systems Laboratory (DMSL)</a>, Department of Computer Science at the University of Cyprus. It uses open-source AI models to promote accessibility and inclusivity: research-grade AI, accessible to everyone.</p>
+    <p>To get in touch about ChatUCY, drop us a line at <a href="mailto:dmsl@cs.ucy.ac.cy">dmsl@cs.ucy.ac.cy</a>.</p>
+  </div>
+</section>
+
+<section id="research" class="alt">
+  <div class="wrap">
+    <h2>Research</h2>
+    <hr class="star">
+    <p class="note">The publications of the laboratory are listed on the <a href="/about/publications/">Research page</a>.</p>
+  </div>
+</section>
+
+<section id="team">
+  <div class="wrap">
+    <h2>Team</h2>
+    <hr class="star">
+    <div class="team">
+      <div class="member"><img class="avatar photo" src="/img/dz.jpg" alt="Demetris Zeinalipour"><a href="http://www.cs.ucy.ac.cy/~dzeina/">Demetris Zeinalipour</a><div class="role">System architect &amp; project leader</div></div>
+      <div class="member"><img class="avatar photo" src="/img/kk.jfif" alt="Konstantin Krasovitskiy"><a href="https://www.linkedin.com/in/kkrasov/">Konstantin Krasovitskiy</a><div class="role">Lead student</div></div>
+      <div class="member"><div class="avatar">DP</div><b>Demetra Paphitou</b><div class="role">Features researcher</div></div>
+      <div class="member"><div class="avatar">SC</div><a href="https://www.linkedin.com/in/stelioschristou/">Stelios Christou</a><div class="role">Researcher</div></div>
+    </div>
+  </div>
+</section>
+
+<section id="contact" class="alt contact" x-data="contactForm()">
+  <div class="wrap">
+    <h2>Contact us</h2>
+    <hr class="star">
+    <p>Questions, collaborations or a demonstration for your group: write to <a href="mailto:dmsl@cs.ucy.ac.cy">dmsl@cs.ucy.ac.cy</a>, or use the form.</p>
+    <form class="msg" @submit.prevent="submitForm()">
+      <input type="text" x-model="formData.name" placeholder="Your name" aria-label="Name" required>
+      <input type="email" x-model="formData.email" placeholder="your.email@example.com" aria-label="Email address" required>
+      <textarea x-model="formData.message" placeholder="Your message..." aria-label="Message" required></textarea>
+      <button type="submit">Send message</button>
+      <div x-show="message" x-text="message" :style="success ? 'color:#22a05a' : 'color:var(--accent)'" style="display:none; text-align:center;"></div>
+    </form>
+  </div>
+</section>
+
+<footer class="site">
+  <div class="wrap">
+    <div class="cols">
+      <div>
+        <h3>Location</h3>
+        Data Management Systems Laboratory<br>
+        Department of Computer Science<br>
+        University of Cyprus<br>
+        P.O. Box 20537<br>
+        1678 Nicosia, CYPRUS<br>
+        <a href="tel:+35722892755">+357-22-892755</a>
+      </div>
+      <div>
+        <h3>Around the web</h3>
+        <a href="/modeldb/">MSbench</a><br>
+        <a href="/myai/">myAI</a><br>
+        <a href="http://dmsl.cs.ucy.ac.cy/">DMSL</a><br>
+        <a href="https://www.cs.ucy.ac.cy/">Department of Computer Science</a>
+      </div>
+      <div>
+        <h3>About ChatUCY</h3>
+        An AI-powered assistant built on open-source models. Private by design: no data, no logs.
+      </div>
+    </div>
+    <div class="legal">[ <a href="/about/terms/">Terms</a> | <a href="/about/privacy/">Privacy</a> ] · Copyright © 2026 Data Management Systems Laboratory, University of Cyprus</div>
+  </div>
+</footer>
+
+<a class="up" href="#page-top" aria-label="Back to top">&uarr;</a>
+
+<script>
+  // The phone menu: opens under the bar, closes when a link, the page or Escape is tapped.
+  (() => {
+    const button = document.getElementById('menu-button');
+    const panel = document.getElementById('menu-panel');
+    const set = open => { panel.hidden = !open; button.setAttribute('aria-expanded', open); };
+    let openedAt = 0;
+    button.addEventListener('click', () => { openedAt = window.scrollY; set(panel.hidden); });
+    panel.addEventListener('click', event => { if (event.target.closest('a')) set(false); });
+    document.addEventListener('click', event => { if (!event.target.closest('nav.top')) set(false); });
+    document.addEventListener('keydown', event => { if (event.key === 'Escape') set(false); });
+    // Opening the menu can nudge the page a few pixels on a phone; only real scrolling closes it.
+    window.addEventListener('scroll', () => { if (Math.abs(window.scrollY - openedAt) > 60) set(false); }, { passive: true });
+    window.addEventListener('resize', () => set(false));
+  })();
+</script>
+<script src="/js/ds-theme.js?v=12091957"></script>
+<script src="/js/alpine-components/contact-form.js?v=12091957"></script>
+<script type="module">
+  import Alpine from "/vendor/alpine/alpine.esm.js";
+  window.Alpine = Alpine;
+  Alpine.start();
+</script>
+</body>
+</html>
