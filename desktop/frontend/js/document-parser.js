@@ -27,6 +27,7 @@
     }
 
     if (isPdf(extension, mimeType)) {
+      await globalScope.ensurePdfJs?.();
       requireRuntime(globalScope.pdfjsLib?.getDocument, 'PDF extraction runtime is not loaded');
       return extractPdfText(await file.arrayBuffer());
     }
@@ -76,6 +77,7 @@
   }
 
   async function extractDocxText(arrayBuffer) {
+    await globalScope.ensureMammoth?.().catch(() => {});
     if (globalScope.mammoth?.extractRawText) {
       try {
         const result = await globalScope.mammoth.extractRawText({ arrayBuffer });

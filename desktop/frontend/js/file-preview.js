@@ -1,5 +1,7 @@
 // A small picture of an attached file: the first page of a PDF, or the image itself.
 
+import { ensurePdfJs } from './lazy-libs.js';
+
 const WIDTH = 168; // twice the card's width, so it stays sharp on phones
 
 function drawToDataUrl(width, height, draw) {
@@ -45,7 +47,10 @@ export async function imageForHistory(file) {
 // Resolves with '' when there is nothing to draw; the card then shows the file type.
 export async function filePreview(file) {
     try {
-        if (/\.pdf$/i.test(file.name) && window.pdfjsLib) return await pdfFirstPage(file);
+        if (/\.pdf$/i.test(file.name)) {
+            await ensurePdfJs();
+            return await pdfFirstPage(file);
+        }
         if (file.type.startsWith('image/')) return await imageThumbnail(file);
     } catch (error) {
         console.warn('[preview] Could not draw a preview:', error.message);

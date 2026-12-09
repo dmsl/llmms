@@ -2,12 +2,15 @@
 <html lang="en" data-theme="light">
 <head>
 <meta charset="utf-8">
+    <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
+    <meta http-equiv="Pragma" content="no-cache">
+    <meta http-equiv="Expires" content="0">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Peer · LLMMS+</title>
 <link rel="icon" type="image/png" href="/img/chatucy_logo.png">
-<script src="/js/ds-theme.js"></script>
-<link href="/css/design-system.css" rel="stylesheet">
-<link href="/css/p2p.css?v=12011910" rel="stylesheet">
+<script src="/js/ds-theme.js?v=12091422"></script>
+<link href="/css/design-system.css?v=12091422" rel="stylesheet">
+<link href="/css/p2p.css?v=12091422" rel="stylesheet">
 </head>
 <body>
 <header class="ds-site-header">
@@ -54,7 +57,7 @@
       </section>
 
       <section class="ds-panel p2p-panel">
-        <div class="p2p-title"><h2>Kademlia search</h2><span class="ds-chip p2p-tag p2p-tag--real">real UDP messages</span></div>
+        <div class="p2p-title"><h2>Kademlia search</h2></div>
         <div class="p2p-row"><input id="target" placeholder="peer42, a hex ID, any text, or a model name" aria-label="Search target"><button type="button" id="find" class="ds-btn">Search</button><button type="button" id="find-model" class="ds-btn">Find model</button></div>
         <div id="found" class="p2p-step"></div>
       </section>
@@ -62,12 +65,12 @@
 
     <aside class="p2p-stack">
       <section class="ds-panel p2p-panel">
-        <div class="p2p-title"><h2>Models I hold</h2><span class="ds-chip p2p-tag p2p-tag--sim">which: simulated</span></div>
+        <div class="p2p-title"><h2>Models I hold</h2></div>
         <div id="mine"></div>
       </section>
 
       <section class="ds-panel p2p-panel">
-        <div class="p2p-title"><h2>My routing table</h2><span class="ds-chip p2p-tag p2p-tag--real">real Kademlia</span></div>
+        <div class="p2p-title"><h2>My routing table</h2></div>
         <div class="p2p-note" id="table-note"></div>
         <div id="buckets"></div>
       </section>
@@ -87,7 +90,10 @@
     <a href="/terms.html">Terms</a>
   </div>
 </footer>
-<script src="/js/p2p-lookup.js?v=12011910"></script>
+<script src="/vendor/dompurify/purify.min.js"></script>
+<script src="/js/safe-html.js"></script>
+<script src="/vendor/marked/marked.umd.js"></script>
+<script src="/js/p2p-lookup.js?v=12091422"></script>
 <script>
 const $ = id => document.getElementById(id);
 // Everything from the network or a model is shown as text, never as HTML.
@@ -96,7 +102,7 @@ const add = (parent, ...kids) => { parent.append(...kids); return parent; };
 const table = (heads, rows) => add(el('table'),
   add(el('thead'), add(el('tr'), ...heads.map(h => el('th', h)))),
   add(el('tbody'), ...rows.map(r => add(el('tr'), ...r.map(c => c instanceof Node ? add(el('td'), c) : el('td', c))))));
-const title = (text, label, kind, tag = 'h3') => add(el(tag, text), el('span', label, 'ds-chip p2p-tag' + (kind ? ' p2p-tag--' + kind : '')));
+const title = (text, tag = 'h3') => el(tag, text);
 const wide = (heads, rows) => add(el('div', undefined, 'p2p-table'), table(heads, rows));
 const note = text => el('div', text, 'p2p-note');
 const link = n => { const a = el('a', 'peer' + n, 'p2p-peer'); a.href = `../peer${n}/`; return a; };
@@ -132,7 +138,7 @@ function showRoutingTable(me) {
     entries.forEach(c => body.append(add(el('tr'), add(el('td'), link(c.peer)), add(el('td'), el('code', c.id.slice(0, 8))),
       el('td', c.distance_bits), el('td', 8468 + c.peer))));
   });
-  $('table-note').textContent = `${me.contacts.length} contacts, k = ${me.k}, α = ${me.alpha}. All on 127.0.0.1.`;
+  $('table-note').textContent = `${me.contacts.length} contacts, k = ${me.k}, α = ${me.alpha}.`;
   const head = add(el('thead'), add(el('tr'), ...['Peer', 'Node ID', 'Distance', 'UDP port'].map(h => el('th', h))));
   const scrolled = $('buckets').firstElementChild?.scrollTop || 0;
   const wrap = add(el('div', undefined, 'p2p-table p2p-routing'), add(el('table'), head, body));
@@ -146,7 +152,7 @@ async function refresh() {
     $('title').textContent = `peer${me.peer}`;
     myNumber = me.peer;
     document.title = `peer${me.peer} · LLMMS+`;
-    $('who').replaceChildren('ID ', el('code', me.id), ` · pretend hardware: ${me.memory_gb} GB memory, speed class ${me.speed}`);
+    $('who').replaceChildren('ID ', el('code', me.id), ` · ${me.memory_gb} GB memory, speed class ${me.speed}`);
     $('mine').replaceChildren(...me.models.map(m => add(el('div', undefined, 'p2p-model'),
       el('strong', m.model), el('span', m.state, m.state === 'SEEDER' ? 'ds-chip' : 'ds-chip ds-chip--accent'), el('code', `id(m) ${m.key.slice(0, 16)}…`))));
     showRoutingTable(me);
@@ -164,7 +170,7 @@ function rounds(list) {
 
 function showSelect(s) {
   const box = $('select');
-  box.replaceChildren(title('1. LLMMS Select', 'real; runs in the ChatUCY backend', 'real'));
+  box.replaceChildren(title('1. LLMMS Select'));
   const percent = weight => weight >= 0.001 ? (100 * weight).toFixed(1) + '%' : 'under 0.1%';
   const best = s.shortlist[0];
   const verdict = el('div', undefined, 'p2p-verdict');
@@ -185,14 +191,14 @@ function showSelect(s) {
 
 function detailsOf(l) {
   const box = add(el('details', undefined, 'p2p-lookup'), el('summary', 'Details: every message and number'));
-  box.append(title('Phase 1: discover', 'real Kademlia over UDP', 'real', 'h4'),
+  box.append(title('Phase 1: discover', 'h4'),
     add(el('div'), 'id(m) = ', el('code', l.key)),
     rounds(l.discover.rounds),
     note(`FIND_VALUE: the list came from ${l.discover.records_from.map(n => 'peer' + n).join(', ') || 'nobody'}. ${l.discover.holders.length} holders:`),
     wide(['Holder', 'State in record', 'Memory', 'Speed class', 'Expires in'], l.discover.holders.map(h => [link(h.peer), h.state, h.memory_gb + ' GB', h.speed, h.expires_in + ' s'])));
-  box.append(title('Phase 2: check peers', 'real messages, simulated states', 'real', 'h4'),
+  box.append(title('Phase 2: check peers', 'h4'),
     add(el('div', undefined, 'p2p-peers'), ...l.check.map(h => el('span', `peer${h.peer}: ${h.state}`, 'p2p-peer'))));
-  box.append(title('Phase 3: place', 'plan only, not run; pretend hardware', 'sim', 'h4'));
+  box.append(title('Phase 3: place', 'h4'));
   if (l.plan && l.plan.stages.length) {
     const bar = el('div', undefined, 'p2p-layers');
     l.plan.stages.forEach(s => {
@@ -201,7 +207,7 @@ function detailsOf(l) {
     });
     box.append(note(`${l.plan.size_gb} GB, ${l.plan.layers} layers, ${l.plan.stages.length === 1 ? 'whole on one peer' : 'split across ' + l.plan.stages.length + ' peers'}.`), bar);
   } else box.append(el('div', 'No placement fits, so this model is left out.', 'p2p-error'));
-  box.append(title('Phase 4: endpoint', 'real', 'real', 'h4'));
+  box.append(title('Phase 4: endpoint', 'h4'));
   if (l.endpoint) {
     box.append(add(el('div'), el('code', l.endpoint.path)));
     if (l.endpoint.why) box.append(note(`peer${l.endpoint.peer}: ${l.endpoint.why}`));
@@ -229,9 +235,18 @@ function showLookup(l, label, closed) {
 }
 
 function showAnswer(r) {
-  $('answer').append(title(`Answer from ${r.model}`, 'real, from Ollama', 'real'),
+  $('answer').append(title(`Answer from ${r.model}`),
     note(`Served by peer${r.served_by} · ${r.usage.prompt_tokens} tokens in, ${r.usage.completion_tokens} out`),
-    el('pre', r.choices[0].message.content || '(empty answer)'));
+    markdown(r.choices[0].message.content || '(empty answer)'));
+}
+
+// The whole answer is here at once, so it is rendered once, as in the chat.
+// Sanitized first: the text comes from a model on another peer.
+function markdown(text) {
+  const box = el('div', undefined, 'p2p-answer');
+  if (window.marked) box.innerHTML = window.safeHtml(window.marked.parse(text));
+  else box.append(el('pre', text));
+  return box;
 }
 
 // The peer runs Select, Lookup and the call, and sends one line per finished step.
@@ -247,7 +262,6 @@ $('go').onclick = async () => {
   waiting = '';
   if (!quiet) $('select-modal').showModal();
   quiet = false;
-  const others = [];
   let answeredBy = '', problem = '', current = null;
   const handle = e => {
     if (e.step === 'working') {
@@ -263,7 +277,6 @@ $('go').onclick = async () => {
     else if (e.step === 'lookup') {
       const view = showLookup(e, `shortlist #${e.rank}`, Boolean(answeredBy));
       if (!answeredBy) current = view;
-      if (e.endpoint) others.push(e);
     } else if (e.step === 'answer') {
       current?.run(`peer${e.served_by} answered${e.seconds ? ` in ${e.seconds} s` : ''}. The answer is above.`, 'done');
       showAnswer(e);
@@ -292,20 +305,6 @@ $('go').onclick = async () => {
   if (!$('select').children.length) {      // Select itself failed: say so in the modal
     $('select-status').textContent = problem;
     $('proceed').disabled = false;
-  }
-  const more = others.filter(l => l.model !== answeredBy);
-  if (more.length && answeredBy) {
-    const row = el('div', undefined, 'p2p-row');
-    row.append(el('span', 'Also ask:', 'ds-meta'), ...more.map(l => {
-      const b = el('button', l.model, 'ds-btn');
-      b.onclick = async () => {
-        b.disabled = true;
-        try { showAnswer(await call('api/ask', {prompt, model: l.model, peer: l.endpoint.peer})); refresh(); }
-        catch (err) { $('answer').append(el('div', `${l.model}: ${err.message}`, 'p2p-error')); }
-      };
-      return b;
-    }));
-    $('answer').append(row);
   }
   $('go').disabled = false;
 };

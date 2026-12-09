@@ -1685,6 +1685,12 @@ function handleOpenAIEvent(rawEvent, aggregate, handlers, taggedThinkingParser, 
     return;
   }
 
+  // A server may answer with another model than the one asked for (peer-to-peer "auto").
+  if (typeof payload?.model === 'string' && payload.model && payload.model !== aggregate.model) {
+    aggregate.model = payload.model;
+    emitEvent(handlers, { type: 'served_model', model: payload.model });
+  }
+
   const choice = payload?.choices?.[0] || {};
   const delta = choice?.delta || {};
   const contentDelta = extractOpenAIContentDelta(delta?.content);
