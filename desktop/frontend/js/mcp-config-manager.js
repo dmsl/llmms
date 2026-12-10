@@ -9,6 +9,29 @@ class MCPConfigManager {
     this.storageKey = 'mcp_browser_config';
     this.initializeStorage();
     this._migrate();
+    this._addSample();
+  }
+
+  /**
+   * Offer one example server, switched off, to a user with none. Offered once:
+   * a user who deletes it does not get it back.
+   * @private
+   */
+  _addSample() {
+    const offered = 'mcp_sample_offered';
+    try {
+      if (localStorage.getItem(offered)) return;
+      if (!this.getServers().length) {
+        this.saveServer({
+          name: 'modeldb',
+          url: 'https://chatucy.cs.ucy.ac.cy/modeldb-mcp/mcp',
+          description: 'Example: compare models in MSbench ModelDB. Terms: https://chatucy.cs.ucy.ac.cy/modeldb/mcp/'
+        });
+      }
+      localStorage.setItem(offered, '1');
+    } catch (e) {
+      console.warn('[MCP Config] Could not add the example server:', e);
+    }
   }
 
   /**

@@ -2,6 +2,8 @@
 <html lang="en" data-theme="light">
 <head>
     <meta charset="UTF-8">
+    <!-- On the website this page is replaced by the peer-to-peer one. The desktop app, which has no /llmms/, keeps it. -->
+    <script>if (!window.__TAURI__ && !window.desktop) location.replace('/llmms/');</script>
     <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
     <meta http-equiv="Pragma" content="no-cache">
     <meta http-equiv="Expires" content="0">
@@ -20,8 +22,8 @@
       })();
     </script>
 
-    <link href="../css/design-system.css?v=12092117" rel="stylesheet">
-    <link href="../dist/output.css?v=12092117" rel="stylesheet">
+    <link href="../css/design-system.css?v=12101322" rel="stylesheet">
+    <link href="../dist/output.css?v=12101322" rel="stylesheet">
 
     <script type="module">
         import Alpine from "../vendor/alpine/alpine.esm.js";
@@ -32,11 +34,11 @@
         Alpine.start();
     </script>
 
-    <link href="../vendor/fontawesome/css/all.min.css?v=12092117" rel="stylesheet">
-    <script src="../vendor/marked/marked.umd.js?v=12092117"></script>
-    <link rel="stylesheet" href="../vendor/katex/katex.min.css?v=12092117">
-    <script src="../vendor/katex/katex.min.js?v=12092117"></script>
-    <script src="../vendor/katex/contrib/auto-render.min.js?v=12092117"></script>
+    <link href="../vendor/fontawesome/css/all.min.css?v=12101322" rel="stylesheet">
+    <script src="../vendor/marked/marked.umd.js?v=12101322"></script>
+    <link rel="stylesheet" href="../vendor/katex/katex.min.css?v=12101322">
+    <script src="../vendor/katex/katex.min.js?v=12101322"></script>
+    <script src="../vendor/katex/contrib/auto-render.min.js?v=12101322"></script>
 
     <style>
         html,
@@ -931,6 +933,6 @@
         </section>
     </div>
 
-    <script src="../js/ds-theme.js?v=12092117"></script>
+    <script src="../js/ds-theme.js?v=12101322"></script>
 </body>
 </html>

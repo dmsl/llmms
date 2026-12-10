@@ -15,6 +15,9 @@
     document.querySelectorAll('[data-theme-toggle]').forEach(function (btn) {
       btn.classList.toggle('is-active', btn.dataset.themeToggle === t);
     });
+    document.querySelectorAll('[data-theme-switch]').forEach(function (box) {
+      box.checked = t === 'dark';
+    });
     window.dispatchEvent(new Event('themechange'));
   }
 
@@ -23,6 +26,11 @@
     document.querySelectorAll('[data-theme-toggle]').forEach(function (btn) {
       btn.addEventListener('click', function () {
         applyTheme(btn.dataset.themeToggle);
+      });
+    });
+    document.querySelectorAll('[data-theme-switch]').forEach(function (box) {
+      box.addEventListener('change', function () {
+        applyTheme(box.checked ? 'dark' : 'light');
       });
     });
     // Set initial active state

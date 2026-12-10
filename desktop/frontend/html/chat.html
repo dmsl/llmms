@@ -26,10 +26,10 @@
     </script>
 
     <!-- Design System -->
-    <link href="../css/design-system.css?v=12092117" rel="stylesheet">
+    <link href="../css/design-system.css?v=12101322" rel="stylesheet">
 
     <!-- Tailwind CSS - Local compiled version -->
-    <link href="../dist/output.css?v=12092117" rel="stylesheet">
+    <link href="../dist/output.css?v=12101322" rel="stylesheet">
     
     <!-- Alpine.js from CDN for Electron compatibility -->
     <!-- Component registration happens BEFORE Alpine starts -->
@@ -43,12 +43,12 @@
     </script>
     
     <!-- Font Awesome for icons -->
-    <link href="../vendor/fontawesome/css/all.min.css?v=12092117" rel="stylesheet">
+    <link href="../vendor/fontawesome/css/all.min.css?v=12101322" rel="stylesheet">
     
     <!-- Marked.js for Markdown parsing -->
-    <script src="../vendor/dompurify/purify.min.js?v=12092117"></script>
-    <script src="../js/safe-html.js?v=12092117"></script>
-    <script src="../vendor/marked/marked.umd.js?v=12092117"></script>
+    <script src="../vendor/dompurify/purify.min.js?v=12101322"></script>
+    <script src="../js/safe-html.js?v=12101322"></script>
+    <script src="../vendor/marked/marked.umd.js?v=12101322"></script>
 
     <!-- KaTeX, highlight.js, mammoth and PDF.js are fetched when first needed: js/lazy-libs.js -->
     
@@ -67,8 +67,6 @@
         @media (max-width: 1023px) {
             #app-sidebar-overlay { z-index: 60; }
             #app-sidebar { z-index: 70; }
-            /* Tapping the dimmed page closes it, so the close button is not needed. */
-            .sidebar-close-row { display: none !important; }
         }
 
         /* The composer's buttons share one row on a phone: Peer2Peer is its icon (it turns accent
@@ -153,12 +151,17 @@
         .st-switch::after { content: ''; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: var(--radius); background: #fff; transition: transform 0.15s; }
         .st-switch:checked { background: var(--accent); }
         .st-switch:checked::after { transform: translateX(14px); }
+        /* The theme switch, laid out like the other rows of the top-right menu. */
+        .menu-switch { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-2) var(--space-4); font-size: 0.75rem; color: var(--muted); cursor: pointer; }
+        .menu-switch .st-switch { margin-left: auto; }
         @media (max-width: 640px) {
-            .st-panel { flex-direction: column; height: 88vh; }
+            /* 100% of the overlay, not vh: on a phone vh also counts the space behind the browser's bars. */
+            .st-panel { flex-direction: column; height: 100%; }
             .st-nav { flex: none; padding: 12px 12px 0; border-right: none; border-bottom: 1px solid var(--border); }
             .st-nav h3 { margin: 0 0 8px; }
-            .st-tabs { flex-direction: row; overflow-x: auto; gap: 4px; padding-bottom: 8px; }
-            .st-tabs button { flex: none; padding: 7px 10px; }
+            /* Icon above name, so all the tabs fit across the screen. */
+            .st-tabs { flex-direction: row; gap: 4px; padding-bottom: 8px; }
+            .st-tabs button { flex: 1; flex-direction: column; gap: 4px; min-width: 0; padding: 7px 0; font-size: 0.72rem; text-align: center; }
             .st-body { padding: 14px 14px 20px; }
             .st-grid { grid-template-columns: 1fr; }
         }
@@ -178,6 +181,13 @@
         .app-skeleton-slow { text-align: center; padding: 8px 16px; font-size: 0.8rem; color: var(--muted); visibility: hidden; animation: show-late 0s 10s forwards; }
         @keyframes show-late { to { visibility: visible; } }
         .bone { flex-shrink: 0; border-radius: 8px; background: rgba(128, 112, 160, 0.16); animation: bone-pulse 1.2s ease-in-out infinite alternate; }
+        .mic-live { animation: mic-pulse 0.9s ease-out infinite; }
+        @keyframes mic-pulse { 0% { box-shadow: 0 0 0 0 rgba(198, 40, 40, 0.55); } 100% { box-shadow: 0 0 0 10px rgba(198, 40, 40, 0); } }
+        .mic-live { position: relative; overflow: visible; }
+        .mic-live::before, .mic-live::after { content: '\2726'; position: absolute; color: #c62828; font-size: 11px; line-height: 1; pointer-events: none; animation: mic-sparkle 0.9s ease-out infinite; }
+        .mic-live::before { top: -7px; right: -7px; }
+        .mic-live::after { bottom: -6px; left: -7px; animation-delay: 0.45s; }
+        @keyframes mic-sparkle { 0% { transform: scale(0.2); opacity: 0; } 50% { opacity: 1; } 100% { transform: scale(1.5) rotate(45deg); opacity: 0; } }
         @keyframes bone-pulse { to { opacity: 0.45; } }
 
         /* Animate only what moves; the contents keep their width instead of re-wrapping */
@@ -198,7 +208,8 @@
         .citation-popup header button { flex-shrink: 0; width: 28px; height: 28px; border: none; border-radius: 6px; background: none; color: var(--muted); cursor: pointer; }
         .citation-popup p { margin: 0; padding: 8px 10px; overflow-y: auto; font-size: 0.8rem; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
 
-        @property --done { syntax: '<number>'; inherits: false; initial-value: 0; }
+        #input-area.drop-ready > div { outline: 2px dashed var(--accent); outline-offset: 6px; border-radius: 12px; }
+        @property --done { syntax: '<number>'; inherits: true; initial-value: 0; }
         /* Attached files peek over the top edge of the message box, showing the top of the first page. Pointing at one shows the file in full. */
         .file-cards { display: flex; align-items: flex-start; gap: 10px; padding: 6px 12px 0; overflow-x: auto; }
         .file-card { position: relative; flex: 0 0 auto; width: 132px; height: 40px; margin: 0; overflow: hidden; border: 1px solid var(--border); border-bottom: 0; border-radius: 10px 10px 0 0; background: #fff; box-shadow: 0 -2px 8px rgba(106, 66, 194, 0.1); cursor: pointer; outline: none; transition: transform 0.15s; }
@@ -226,6 +237,7 @@
         @keyframes file-wave { to { -webkit-mask-position: 64px 0, 0 7px; mask-position: 64px 0, 0 7px; } }
         @keyframes file-shimmer { to { background-position: -250% 0; } }
         .file-remove, .file-view-close { position: absolute; top: 3px; right: 3px; z-index: 1; width: 18px; height: 18px; padding: 0; border: 1px solid var(--border); border-radius: 50%; background: var(--bg); color: var(--muted); font-size: 0.65rem; cursor: pointer; }
+        @media (pointer: coarse) { .file-remove, .file-view-close { width: 26px; height: 26px; font-size: 0.8rem; } }
         .file-card figcaption { position: absolute; top: 0; left: 0; right: 0; height: 40px; display: grid; align-content: end; min-width: 0; padding: 3px 24px 3px 8px; font-size: 0.68rem; line-height: 1.3; background: linear-gradient(transparent, color-mix(in srgb, var(--surface-elevated) 92%, transparent) 65%); }
         .file-name { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--text); }
         .file-state { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--muted); }
@@ -1550,14 +1562,15 @@
             <div style="width:100%; flex-shrink:0; display:flex; flex-direction:column; height:100%;">
 
                 <!-- Sidebar Header -->
-                <div style="padding:calc(12px + env(safe-area-inset-top, 0px) + 14px) 12px 12px; border-bottom:1px solid var(--border); flex-shrink:0; display:grid; gap:8px; position:sticky; top:0; z-index:15; background:var(--surface-elevated);">
-                    <div class="sidebar-close-row" style="display:flex; align-items:center; justify-content:flex-end; gap:8px;">
-                        <button @click="sidebarOpen = false" class="ds-icon-btn" style="width:28px; height:28px; color:#ff2d2d; border-color:rgba(255,45,45,0.28); background:rgba(255,45,45,0.06);" title="Collapse sidebar" onmouseover="this.style.background='rgba(255,45,45,0.14)'" onmouseout="this.style.background='rgba(255,45,45,0.06)'">
-                            <i class="fas fa-chevron-left" style="font-size:0.72rem;"></i>
+                <div style="padding:calc(12px + env(safe-area-inset-top, 0px)) 12px 12px; border-bottom:1px solid var(--border); flex-shrink:0; display:grid; gap:8px; position:sticky; top:0; z-index:15; background:var(--surface-elevated);">
+                    <!-- The header's menu button again, at the same height, to put the sidebar away. -->
+                    <div style="display:flex; justify-content:flex-end;">
+                        <button type="button" @click="sidebarOpen = false" class="ds-icon-btn sidebar-toggle" title="Close sidebar" aria-label="Close sidebar">
+                            <i class="fas fa-bars"></i>
                         </button>
                     </div>
 
-                    <button @click="newChat()" class="ds-btn gpt-new-chat" data-tour="new-chat">
+                    <button @click="newChat(); sidebarOpen = false" class="ds-btn gpt-new-chat" data-tour="new-chat">
                         <i class="fas fa-pen-to-square" style="font-size:0.75rem;"></i>
                         <span>New chat</span>
                     </button>
@@ -1817,6 +1830,7 @@
                     <button
                         @click="sidebarOpen = !sidebarOpen"
                         class="ds-icon-btn"
+                        :style="sidebarOpen && 'visibility:hidden'"
                         title="Toggle sidebar">
                         <i class="fas fa-bars"></i>
                     </button>
@@ -1837,14 +1851,6 @@
                             <img src="../img/dmsllogobig.png" alt="DMSL" style="height:100%; object-fit:contain;" onerror="this.parentElement.style.display='none'">
                         </a>
 
-                        <!-- Theme toggle (compact) -->
-                        <div class="ds-theme-toggle">
-                            <div class="ds-theme-toggle-buttons">
-                                <button type="button" data-theme-toggle="light" title="Light mode">&#9788;</button>
-                                <button type="button" data-theme-toggle="dark" title="Dark mode">&#9790;</button>
-                            </div>
-                        </div>
-
                         <!-- Navigation Dropdown -->
                         <div class="relative" x-data="{ open: false }">
                             <button
@@ -1861,12 +1867,17 @@
                                 style="position:absolute; right:0; top:calc(100% + 8px); z-index:200;">
                                 <div class="ds-dropdown-version">v1.2</div>
                                 <a href="/"><i class="fas fa-home" style="width:14px;"></i> Home</a>
-                                <a href="/llmms.html"><i class="fas fa-route" style="width:14px;"></i> LLM-MS</a>
+                                <a href="/llmms/" :href="isDesktopApp ? '/llmms.html' : '/llmms/'"><i class="fas fa-route" style="width:14px;"></i> LLM-MS</a>
                                 <a href="/about/privacy/"><i class="fas fa-lock" style="width:14px;"></i> Privacy</a>
                                 <a href="/about/terms/"><i class="fas fa-file-alt" style="width:14px;"></i> Terms</a>
                                 <button @click="open = false; sidebarOpen = true"><i class="fas fa-comments" style="width:14px;"></i><span>Open chats</span></button>
                                 <button @click="open = false; localRagManagerOpen = true"><i class="fas fa-folder-open" style="width:14px;"></i><span>Open files</span></button>
                                 <div class="ds-dropdown-menu-divider"></div>
+                                <label class="menu-switch">
+                                    <i class="fas fa-moon" style="width:14px;"></i>
+                                    <span>Dark mode</span>
+                                    <input type="checkbox" role="switch" class="st-switch" data-theme-switch>
+                                </label>
                                 <button @click="open = false; mcpConfigModal.show = true; mcpConfigModal.activeTab = 'llm'; mcpConfigModal.loadServers(); mcpConfigModal.loadTools()">
                                     <i class="fas fa-cog" style="width:14px;"></i>
                                     <span>Settings</span>
@@ -2111,7 +2122,9 @@
             
             <!-- Input Area -->
             <!-- OLD VERSION (kept for reference): style="bottom: env(safe-area-inset-bottom, 0px);" -->
-            <div id="input-area" class="absolute left-0 right-0 p-4 bottom-0 lg:bottom-0">
+            <div id="input-area" class="absolute left-0 right-0 p-4 bottom-0 lg:bottom-0"
+                :class="draggingFiles && 'drop-ready'" @dragover.window="dragFiles($event)" @drop.window="dropFiles($event)"
+                @dragleave.window="if (!$event.relatedTarget) draggingFiles = false">
                 <div class="mx-auto" :style="workspaceDetailsOpen && getCurrentWorkspace() ? 'max-width:1020px;' : 'max-width:72rem;'">
                     <div x-cloak x-show="storageError" role="alert" x-text="storageError" style="font-size:0.78rem; color:#c62828; margin-bottom:6px;"></div>
                     <div x-cloak x-show="ragProgress" role="status" x-text="ragProgress" style="font-size:0.78rem; color:var(--accent); margin-bottom:6px;"></div>
@@ -2138,7 +2151,7 @@
                                     <img x-show="f.preview" :src="f.preview || null" alt="">
                                     <span x-show="!f.preview" class="file-type" x-text="f.name.split('.').pop()"></span>
                                 </div>
-                                <button type="button" class="file-remove" x-show="f.status !== 'ingesting' && f.status !== 'uploading'" @click.stop="removeUploadedFile(f.id)" :aria-label="`Remove ${f.name}`">
+                                <button type="button" class="file-remove" x-show="f.status !== 'ingesting'" @click.stop="removeUploadedFile(f.id)" :aria-label="`Remove ${f.name}`">
                                     <i class="fas fa-times"></i>
                                 </button>
                                 <figcaption>
@@ -2304,7 +2317,7 @@
                                 </button>
 
                                 <button type="button" x-cloak x-show="canListen" @click="toggleVoiceInput()" class="ds-icon-btn" style="width:36px; height:36px;"
-                                    :style="listening && 'color:#c62828; border-color:#c62828;'" :title="listening ? 'Stop voice typing' : 'Voice typing'" aria-label="Voice typing">
+                                    :class="voiceActive && 'mic-live'" :style="listening && 'color:#c62828; border-color:#c62828;'" :title="listening ? 'Stop voice typing' : 'Voice typing'" aria-label="Voice typing">
                                     <i class="fas fa-microphone"></i>
                                 </button>
                                 <div class="composer-secondary-desktop" style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
@@ -2316,7 +2329,7 @@
                                         title="Attach file">
                                         <i class="fas fa-paperclip"></i>
                                     </button>
-                                    <input type="file" multiple x-ref="fileInput" @change="handleFileUpload($event)" class="hidden" accept=".pdf,.txt,.md,.markdown,.docx,.pptx,image/*">
+                                    <input type="file" multiple x-ref="fileInput" @change="handleFileUpload($event)" class="hidden" accept=".pdf,.txt,.md,.markdown,.docx,.pptx,.zip,image/*">
 
 
                                     <!-- Live Browser View Toggle -->
@@ -2748,8 +2761,8 @@
     </script>
 
     <!-- MCP Browser Client for Web Mode (Remote MCP servers only) -->
-    <script src="../js/mcp-browser-client.js?v=12092117"></script>
-    <script src="../js/mcp-config-manager.js?v=12092117"></script>
+    <script src="../js/mcp-browser-client.js?v=12101322"></script>
+    <script src="../js/mcp-config-manager.js?v=12101322"></script>
     
     <!-- Agent Integration (Electron + Web unified interface) -->
     <script type="module">
@@ -3130,9 +3143,9 @@
             </div>
         </div>
     </div>
-<script src="../js/p2p-desktop.js?v=12092117"></script>
-    <script src="../js/p2p-models.js?v=12092117"></script>
-    <script src="../js/p2p-demo.js?v=12092117"></script>
-    <script src="../js/ds-theme.js?v=12092117"></script>
+<script src="../js/p2p-desktop.js?v=12101322"></script>
+    <script src="../js/p2p-models.js?v=12101322"></script>
+    <script src="../js/p2p-demo.js?v=12101322"></script>
+    <script src="../js/ds-theme.js?v=12101322"></script>
 </body>
 </html>

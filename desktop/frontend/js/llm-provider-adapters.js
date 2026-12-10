@@ -86,7 +86,9 @@ export function normalizeProviderSettings(rawSettings = {}) {
     providerType,
     baseUrl,
     authToken: String(rawSettings.authToken || '').trim(),
-    anthropicVersion: String(rawSettings.anthropicVersion || DEFAULT_PROVIDER_SETTINGS.anthropicVersion).trim() || DEFAULT_PROVIDER_SETTINGS.anthropicVersion
+    anthropicVersion: String(rawSettings.anthropicVersion || DEFAULT_PROVIDER_SETTINGS.anthropicVersion).trim() || DEFAULT_PROVIDER_SETTINGS.anthropicVersion,
+    // Peer2Peer on the website: the demo peers answer (js/p2p-demo.js).
+    ...(rawSettings.peers ? { peers: true } : {})
   };
 }
 
@@ -118,6 +120,7 @@ export function getProviderLabel(providerType) {
 
 export async function listProviderModels(rawSettings = {}, { force = false } = {}) {
   const settings = normalizeProviderSettings(rawSettings);
+  if (settings.peers) return window.llmmsDemo.models();
   const cacheKey = getProfileCacheKey(settings);
   const cached = modelListCache.get(cacheKey);
   if (!force && cached && Date.now() - cached.loadedAt < MODEL_LIST_CACHE_TTL_MS) {
@@ -181,6 +184,8 @@ const OTHER_DEFAULT_CONTEXT = 16000;
 // How many tokens the model can really read. Ollama reports the size a model was
 // loaded with, which is usually far below the size the model supports.
 export async function resolveContextLimit(rawSettings, modelId, { override, modelContext } = {}) {
+  // The peers' Ollama decides this; a setting here cannot change it.
+  if (rawSettings?.peers) return modelContext || OLLAMA_DEFAULT_CONTEXT;
   if (override) return override;
   const settings = normalizeProviderSettings(rawSettings);
   if (settings.providerType === PROVIDER_TYPES.ANTHROPIC) return modelContext || ANTHROPIC_DEFAULT_CONTEXT;
@@ -202,6 +207,7 @@ export async function resolveContextLimit(rawSettings, modelId, { override, mode
 
 export async function requestProviderCompletion(rawSettings = {}, request, handlers = {}) {
   const settings = normalizeProviderSettings(rawSettings);
+  if (settings.peers) return window.llmmsDemo.complete(request, handlers);
   switch (settings.providerType) {
     case PROVIDER_TYPES.OLLAMA:
       return requestOllamaCompletion(settings, request, handlers);

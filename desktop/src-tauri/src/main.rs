@@ -1,6 +1,8 @@
 // No console window on Windows in release builds.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod p2p;
+
 use agent_tools::{Approval, Workspace};
 use serde_json::Value;
 use std::sync::{Arc, Mutex};
@@ -85,7 +87,10 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .manage(Open::default())
-        .invoke_handler(tauri::generate_handler![agent_open_folder, agent_close_folder, agent_info, agent_run])
+        .manage(p2p::Running::default())
+        .invoke_handler(tauri::generate_handler![
+            agent_open_folder, agent_close_folder, agent_info, agent_run, p2p::p2p_start, p2p::p2p_get, p2p::p2p_set
+        ])
         .setup(|app| {
             let handle = app.handle().clone();
             WebviewWindowBuilder::from_config(app.handle(), &app.config().app.windows[0])?

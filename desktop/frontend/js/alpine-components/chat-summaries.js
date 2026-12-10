@@ -57,7 +57,10 @@ export function chatSummaries() {
                 const work = summaryWork(history, await getSummary(sessionId), budget);
                 if (!work) return;
 
-                const chosen = this.availableModels.find(m => m.id === this.summarySettings.model)?.id || chatModel;
+                // Peer2Peer's Auto: the model that answered last, so Select is not asked about a summary.
+                const answered = this.peer2peerDemo && chatModel === 'auto'
+                    && session.messages.findLast(m => m.role === 'assistant' && m.peer)?.model;
+                const chosen = this.availableModels.find(m => m.id === this.summarySettings.model)?.id || answered || chatModel;
                 await updateSummary({
                     history,
                     work,

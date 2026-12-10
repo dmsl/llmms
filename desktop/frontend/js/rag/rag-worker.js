@@ -3,7 +3,7 @@
 // Messages in: { type, jobId, payload }. Out: 'progress', then 'result' or 'error'.
 
 import { chunkText } from './chunker.js';
-import { batchSize, currentBackend, embed, loadModel } from './embedder.js';
+import { batchSize, currentBackend, downloadModel, embed, loadModel } from './embedder.js';
 import { dot, hybridSearch } from './search.js';
 import { clearChunks, countChunks, deleteChunks, findChunks, putChunks } from './store.js';
 
@@ -114,6 +114,8 @@ async function rank({ queries, texts }, jobId, report) {
 
 const tasks = {
     init: () => ({ ok: true }),
+    download: () => downloadModel(),
+    load: async () => Boolean(await loadModel()),
     indexText,
     retrieve,
     rank,
