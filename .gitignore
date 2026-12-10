@@ -33,8 +33,14 @@ desktop/src-tauri/gen/
 desktop/agent-tools/target/
 
 # LLMMS Select: model files, about 100 MB
-backend/llmms_select/
+backend/llmms_select/*
+!backend/llmms_select/*.py
 
 # Notes for coding assistants, kept local
 CLAUDE.md
 AGENTS.md
+
+# Real node: model files and the engine source it builds against stay out
+node/select/
+node/src/
+node/rust/node/target/
