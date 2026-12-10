@@ -232,7 +232,10 @@ export async function askAgent(
     ? await addServerDocumentContext(userMessage, documents, sessionId, handlers)
     : userMessage;
 
-  const modelSupportsTooling = await supportsToolsFromProvider(model);
+  // Peer2Peer "Auto": with tools switched on in Settings, the peers pick a model that can use them.
+  // The built-in web lookups alone do not narrow the choice.
+  const modelSupportsTooling = await supportsToolsFromProvider(model)
+    || Boolean(model === 'auto' && getProviderSettings().peers && toolSchemas?.some(tool => tool.source !== 'web'));
   const aboutDocuments = Boolean(handlers?.hasPassages) || promptText !== userMessage;
   // A question about documents is answered from the passages, not from web lookups.
   if (aboutDocuments) toolSchemas = (toolSchemas || []).filter(tool => tool.source !== 'web');
@@ -445,7 +448,11 @@ function normalizeMiniSearchArgs(args, defaultQuery) {
 }
 
 function isWeatherLikeMiniQuery(query) {
-  return /\b(weather|temperature|forecast|rain|raining|snow|wind|humidity|uv index|sunrise|sunset|climate)\b/i.test(String(query || ''));
+  const text = String(query || '');
+  if (/\b(weather|temperature|forecast|rain|raining|snow|wind|humidity|uv index|sunrise|sunset|climate)\b/i.test(text)) return true;
+  // Greek: accents removed, word beginnings (καιρός, καιρού, καιρό ...).
+  const plain = text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+  return /(^|[^\p{L}])(καιρ|θερμοκρασ|προγνωσ|βροχ|χιον|ανεμ|υγρασ|ηλιοβασιλ|ηλιοδυσ|κλιμα)/u.test(plain);
 }
 
 async function executeMiniSearchCommand(command, defaultQuery) {

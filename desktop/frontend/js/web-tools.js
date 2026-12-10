@@ -24,3 +24,20 @@ export const WEB_TOOLS = [
 ];
 
 export const isWebTool = name => WEB_TOOLS.some(item => item.name === name);
+
+// Greek words for ranking only (never sent to the model), so a Greek question finds the tool
+// when the match is by words. Keyed by tool name, MCP tools included.
+export const GREEK_WORDS = {
+    search_web: 'αναζήτηση στο διαδίκτυο ειδήσεις καιρός θερμοκρασία πρόγνωση βροχή άνεμος γεγονότα',
+    search_wikipedia: 'βικιπαίδεια εγκυκλοπαίδεια άρθρο πρόσωπο τόπος γεγονός έννοια',
+    search_wikidata: 'βικιδεδομένα πρόσωπα τόποι οργανισμοί πράγματα',
+    search_crossref: 'επιστημονικές εργασίες δημοσιεύσεις περιοδικά άρθρα έρευνα',
+    search_europepmc: 'ιατρική βιοεπιστήμες εργασίες υγεία νόσος έρευνα',
+    search_gdelt: 'τελευταία νέα ειδήσεις άρθρα από όλο τον κόσμο',
+    search_hn: 'hacker news λογισμικό τεχνολογία συζητήσεις',
+    list_skills: 'δεξιότητες ικανότητες λίστα κατηγορίες',
+    best_models: 'καλύτερα μοντέλα κατάταξη τοπ επιλογή',
+    find_models: 'εύρεση μοντέλων αναζήτηση φίλτρα',
+    model_scores: 'βαθμολογίες μοντέλου αποτελέσματα επιδόσεις',
+    compare_models: 'σύγκριση μοντέλων διαφορές'
+};

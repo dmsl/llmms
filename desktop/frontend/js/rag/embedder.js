@@ -4,10 +4,11 @@
 const MODEL = 'Xenova/multilingual-e5-small';
 const VENDOR = new URL('../../vendor/', import.meta.url);
 
-// The graphics card needs 16-bit weights; the processor runs the smaller 8-bit file.
+// The graphics card needs 16-bit weights; the processor runs the smaller 8-bit file. On the
+// processor one passage at a time is fastest: a batch is padded to its longest one.
 const BACKENDS = {
     gpu: { device: 'webgpu', dtype: 'fp16', batchSize: 16 },
-    cpu: { device: 'wasm', dtype: 'q8', batchSize: 8 }
+    cpu: { device: 'wasm', dtype: 'q8', batchSize: 1 }
 };
 
 let loading = null;
@@ -65,8 +66,35 @@ async function load(onProgress) {
     return extractor;
 }
 
+// Fetches the model's files into the browser's cache ahead of time, without loading them into
+// memory. They are the files, and the cache, that Transformers.js uses.
+let downloading = null;
+
+async function fetchFiles() {
+    const weights = await canUseGpu() ? 'model_fp16.onnx' : 'model_quantized.onnx';
+    const files = [
+        ...['config.json', 'tokenizer_config.json', 'tokenizer.json', `onnx/${weights}`].map(file => `models/${MODEL}/${file}`),
+        'transformers/ort-wasm-simd-threaded.asyncify.mjs',
+        'transformers/ort-wasm-simd-threaded.asyncify.wasm'
+    ];
+    const cache = await caches.open('transformers-cache');
+    for (const file of files) {
+        const path = new URL(file, VENDOR).pathname;
+        if (!await cache.match(path)) await cache.add(path);
+    }
+}
+
+export function downloadModel() {
+    downloading ??= (loading || fetchFiles()).then(() => true, error => {
+        downloading = null; // allow a later retry
+        throw error;
+    });
+    return downloading;
+}
+
 export function loadModel(onProgress) {
-    loading ??= load(onProgress).catch(error => {
+    // A download that is under way is waited for, so nothing is fetched twice.
+    loading ??= Promise.resolve(downloading).catch(() => {}).then(() => load(onProgress)).catch(error => {
         loading = null; // allow a later retry
         throw new Error(`Could not load the search model: ${error.message}`);
     });

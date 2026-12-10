@@ -34,6 +34,52 @@ function getRagLimits() {
     return RAG_LIMITS;
 }
 
+// What can be attached, by file name. A .zip is opened and these are taken out of it.
+const ATTACHMENT_TYPES = {
+    pdf: 'application/pdf', txt: 'text/plain', md: 'text/markdown', markdown: 'text/markdown',
+    docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+    png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', bmp: 'image/bmp'
+};
+const ZIP_LIMITS = { files: 15, bytes: 15 * 1024 * 1024 };   // per zip, and per file inside it
+
+function attachmentType(name) {
+    return ATTACHMENT_TYPES[name.split('.').pop().toLowerCase()];
+}
+
+// The files to attach: zips replaced by what is in them. Names that cannot be used go to `skipped`.
+async function unpackAttachments(files, skipped) {
+    const found = [];
+    for (const file of files) {
+        if (!/\.zip$/i.test(file.name)) {
+            if (attachmentType(file.name) || file.type.startsWith('image/')) found.push(file);
+            else skipped.push(file.name);
+            continue;
+        }
+        try {
+            await loadScriptOnce(DOCUMENT_ASSET_URLS.jszipUrl);
+            const zip = await window.JSZip.loadAsync(file);
+            let taken = 0;
+            for (const item of Object.values(zip.files)) {
+                const name = item.name.split('/').pop();
+                if (item.dir || name.startsWith('.') || item.name.startsWith('__MACOSX/')) continue;
+                const type = attachmentType(name);
+                // The unpacked size is read first, so a huge file is never unpacked.
+                if (!type || taken >= ZIP_LIMITS.files || item._data.uncompressedSize > ZIP_LIMITS.bytes) {
+                    skipped.push(name);
+                    continue;
+                }
+                found.push(new File([await item.async('blob')], name, { type }));
+                taken++;
+            }
+        } catch (error) {
+            console.warn('[attach] Could not open the zip:', error);
+            skipped.push(file.name);
+        }
+    }
+    return found;
+}
+
 function loadScriptOnce(src) {
   return new Promise((resolve, reject) => {
     if (document.querySelector(`script[src="${src}"]`)) return resolve();
@@ -104,9 +150,12 @@ window.askAgent = askAgent;
 // API Base URL for model loading (Electron will use this to get available models)
 const API_BASE_URL = 'https://chatucy.cs.ucy.ac.cy/api';
 const LAST_MODEL_KEY = 'chatucy_last_model';
+// SHA-256 of each file's contents, worked out once per file.
+const fileHashes = new WeakMap();
 // What the Peer2Peer button uses on the website: 'demo' is the LLMMS+ demo network (js/p2p-demo.js),
 // 'node' is the LLM-MS node of this server. The desktop app always has its own node inside it.
 const PEER2PEER_ON_WEBSITE = 'demo';
+const PEER2PEER_KEY = 'chatucy_peer2peer';        // 'off' once the user switches it off
 const CURRENT_SESSION_KEY = 'chatucy_current_session';
 const STORAGE_KEYS = {
     appState: 'chat_app_state_v2',
@@ -908,6 +957,7 @@ function chatApp() {
         
         async init() {
             window.chatAppState = this;
+            this.preloadSearchModel();
             const shouldAutoOpenOnboarding = !localStorage.getItem(ONBOARDING_STORAGE_KEY);
             const pwaEvents = getEventManager('chat-app-pwa-install');
             pwaEvents.add(window, 'beforeinstallprompt', (event) => {
@@ -984,6 +1034,17 @@ function chatApp() {
             
             // Load available models
             await this.loadModels();
+
+            // On the website Peer2Peer starts on, unless the user switched it off. If the network
+            // does not answer, the server's own models are used, and it is tried again next time.
+            if (PEER2PEER_ON_WEBSITE === 'demo' && !this.isDesktopApp && !window.__TAURI__
+                && localStorage.getItem(PEER2PEER_KEY) !== 'off') {
+                await this.togglePeer2Peer();
+                if (!this.availableModels.length) {
+                    await this.togglePeer2Peer();
+                    localStorage.removeItem(PEER2PEER_KEY);
+                }
+            }
             
             // Scroll to bottom after loading session
             this.$nextTick(() => {
@@ -1665,6 +1726,23 @@ function chatApp() {
         },
 
         // Closeness of each tool to the question, using the document search model.
+        // Gets the document search model in the background, so the first attached file does not
+        // wait for the download. Not on a connection that asks to save data, or a slow one.
+        preloadSearchModel() {
+            const connection = navigator.connection;
+            if (!window.caches || connection?.saveData || /2g|3g/.test(connection?.effectiveType || '')) return;
+            // After the page has settled.
+            setTimeout(async () => {
+                try {
+                    await (await this.postRagWorkerTask('download')).promise;
+                    // Ask the browser to keep it when space runs low. Not in Firefox, which asks the user.
+                    if (!navigator.userAgent.includes('Firefox')) await navigator.storage?.persist?.();
+                } catch (error) {
+                    console.warn('[search] Could not download the search model ahead of time:', error.message);
+                }
+            }, 4000);
+        },
+
         async rankTools(queries, texts) {
             const { promise } = await this.postRagWorkerTask('rank', { queries, texts });
             return promise;
@@ -1692,7 +1770,15 @@ function chatApp() {
             const scopeType = scope.scopeType || (scope.chatId ? 'chat' : 'workspace');
             const workspacePart = scope.workspaceId || 'unassigned';
             const chatPart = scope.chatId || 'none';
-            return `${scopeType}::${workspacePart}::${chatPart}::${file.name}::${file.size || 0}::${file.lastModified || 0}`;
+            const same = fileHashes.get(file) || `${file.name}::${file.size || 0}::${file.lastModified || 0}`;
+            return `${scopeType}::${workspacePart}::${chatPart}::${same}`;
+        },
+
+        // A file is known by what is in it, so a renamed copy is not indexed again.
+        async hashFile(file) {
+            if (fileHashes.has(file)) return;
+            const digest = await crypto.subtle.digest('SHA-256', await file.arrayBuffer());
+            fileHashes.set(file, Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join(''));
         },
 
         setLocalRagFileState(fileId, patch) {
@@ -2100,6 +2186,7 @@ function chatApp() {
                 return { ok: false, error: selectionError };
             }
 
+            await this.hashFile(file);
             const fileId = this.buildLocalRagFileId(file, scope);
             this.ragLog('RAG:indexStart', { sessionId, fileId, fileName: file?.name, workspaceId: scope.workspaceId });
             const existingState = this.localRagFileStates[fileId];
@@ -2210,6 +2297,7 @@ function chatApp() {
                 workspaceId: this.getCurrentWorkspaceIdForSession(sessionId),
                 chatId: sessionId
             };
+            await this.hashFile(file);
             const fileId = this.buildLocalRagFileId(file, scope);
             const existingState = this.localRagFileStates[fileId];
             if (existingState?.status === 'indexed') {
@@ -2301,6 +2389,7 @@ function chatApp() {
                 return { ok: false, error: selectionError };
             }
 
+            await this.hashFile(file);
             const fileId = this.buildLocalRagFileId(file, scope);
             const existingState = this.localRagFileStates[fileId];
             if (existingState?.status === 'indexed') {
@@ -3356,11 +3445,12 @@ function chatApp() {
                 }
             }
             this.peer2peer = !this.peer2peer;
+            localStorage.setItem(PEER2PEER_KEY, this.peer2peer ? 'on' : 'off');
             this.peer2peerDemo = this.peer2peer && !invoke && PEER2PEER_ON_WEBSITE === 'demo';
             if (this.peer2peer) {
                 this.providerBeforePeer2Peer = window.LLM_PROVIDER_SETTINGS || null;
                 this.modelBeforePeer2Peer = this.selectedModel;
-                window.LLM_PROVIDER_SETTINGS = { providerType: 'openai-compatible', baseUrl: base, authToken: '' };
+                window.LLM_PROVIDER_SETTINGS = { providerType: 'openai-compatible', baseUrl: base, authToken: '', peers: this.peer2peerDemo };
             } else {
                 window.LLM_PROVIDER_SETTINGS = this.providerBeforePeer2Peer;
                 this.selectedModel = this.modelBeforePeer2Peer;
@@ -3386,7 +3476,7 @@ function chatApp() {
         async loadModels() {
             this.modelsLoading = true;
             try {
-                const models = this.filterChatModels(this.peer2peerDemo ? await window.llmmsDemo.models() : await loadAvailableModels({ force: this.peer2peer }));
+                const models = this.filterChatModels(await loadAvailableModels({ force: this.peer2peer }));
                 // Peer-to-peer: "Auto" comes first.
                 if (this.peer2peer) models.sort((a, b) => (b.id === 'auto') - (a.id === 'auto'));
                 this.availableModels = models.map(model => {
@@ -4212,12 +4302,16 @@ function chatApp() {
         },
 
         selectedModelSupportsThinking(modelId = this.selectedModel) {
+            // The demo peers answer with thinking off.
+            if (this.peer2peerDemo) return false;
             const model = this.availableModels.find(m => m.id === modelId);
             return model?.thinking === true || model?.iconThinking === true;
         },
 
         selectedModelSupportsVision(modelId = this.selectedModel) {
             const model = this.availableModels.find(m => m.id === modelId);
+            // The demo peers report this; the name alone is not enough.
+            if (this.peer2peerDemo) return model?.vision === true;
             return model?.vision === true || model?.iconVision === true;
         },
 
@@ -4570,8 +4664,36 @@ function chatApp() {
             this.$refs.fileInput.click();
         },
         
-        async handleFileUpload(event) {
-            const files = Array.from(event.target.files || []);
+        // Files dragged from the computer can be dropped anywhere on the page; without this the
+        // browser would open them and leave the chat.
+        draggingFiles: false,
+
+        dragFiles(event) {
+            if (!event.dataTransfer?.types.includes('Files')) return;
+            event.preventDefault();
+            this.draggingFiles = true;
+        },
+
+        dropFiles(event) {
+            if (!event.dataTransfer?.types.includes('Files')) return;
+            event.preventDefault();
+            this.draggingFiles = false;
+            this.attachFiles(Array.from(event.dataTransfer.files));
+        },
+
+        handleFileUpload(event) {
+            const picked = Array.from(event.target.files || []);
+            // Keep picker reusable even for immediate re-selection of identical files.
+            event.target.value = '';
+            this.attachFiles(picked);
+        },
+
+        async attachFiles(picked) {
+            const skipped = [];
+            const files = await unpackAttachments(picked, skipped);
+            if (skipped.length) {
+                this.ragNotice = `Not attached (unsupported type or too large): ${skipped.slice(0, 5).join(', ')}${skipped.length > 5 ? ` and ${skipped.length - 5} more` : ''}.`;
+            }
             if (!files.length) return;
             this.localRagStatusText = '';
             for (const file of files) {
@@ -4602,9 +4724,11 @@ function chatApp() {
                 });
             }
             this.localRagStatusText = 'Files queued. They will be ingested when you send.';
-            // Keep picker reusable even for immediate re-selection of identical files.
-            if (event?.target) {
-                event.target.value = '';
+            // With Privacy on the search model is needed next: load it while the question is typed.
+            // Nothing of the file is read here, so removing it again wastes nothing.
+            if (this.getCurrentSessionPrivateStoreEnabled() && files.some(file => !file.type.startsWith('image/'))) {
+                this.postRagWorkerTask('load').then(task => task.promise)
+                    .catch(error => console.warn('[search] Could not load the search model early:', error.message));
             }
         },
         // Pointing at (or tapping) a card shows the file in full above it. It stays while the
@@ -4628,6 +4752,8 @@ function chatApp() {
 
         removeUploadedFile(fileId) {
             if (this.fileViewing.entry?.id === fileId) this.fileViewing.entry = null;
+            // Removing a file that is being sent stops the sending.
+            if (this.uploadedFiles.find(f => f.id === fileId)?.status === 'uploading') this.stopCurrentSessionResponses();
             this.uploadedFiles = this.uploadedFiles.filter(f => f.id !== fileId);
             if (!this.uploadedFiles.length) this.clearFile();
         },
@@ -4831,8 +4957,8 @@ function chatApp() {
                     }
                 }
                 
-                // The website's own lookups join the MCP tools. The desktop app has tools of its own, and Peer2Peer is chat only.
-                if (canUseAgent && !this.peer2peer && !this.isDesktopApp && window.mcpBrowserClient && !window.desktop?.isElectron) {
+                // The website's own lookups join the MCP tools. The desktop app has tools of its own, and its Peer2Peer is chat only.
+                if (canUseAgent && (!this.peer2peer || this.peer2peerDemo) && !this.isDesktopApp && window.mcpBrowserClient && !window.desktop?.isElectron) {
                     toolSchemas = [...toolSchemas, ...WEB_TOOLS.filter(web => !toolSchemas.some(tool => tool.name === web.name))];
                 }
 
@@ -4993,7 +5119,7 @@ function chatApp() {
                 const sessionRecord = this.getSessionById(sessionId);
 
                 // Call agent integration (supports file uploads and conversation context)
-                const result = await (this.peer2peerDemo ? window.llmmsDemo.ask : window.askAgent)(
+                const result = await window.askAgent(
                     finalQuery,
                     toolSchemas,
                     activeModelId,
@@ -5049,6 +5175,8 @@ function chatApp() {
                 }
                 
             } catch (error) {
+                // A file that was being sent can be removed or tried again.
+                queuedEntries.filter(entry => entry.status === 'uploading').forEach(entry => { entry.status = 'failed'; entry.error = 'Not sent'; });
                 const wasCanceled = requestId && this.canceledRequestIds.has(requestId);
                 if (wasCanceled) {
                     const stoppedMessage = assistantMessageId
@@ -5094,7 +5222,7 @@ function chatApp() {
                 if (requestId) {
                     this.unregisterInFlightRequest(sessionId, requestId);
                     this.canceledRequestIds.delete(requestId);
-                    if (!this.peer2peerDemo) this.scheduleSummary(sessionId, activeModelId);
+                    this.scheduleSummary(sessionId, activeModelId);
                 }
                 const noMoreRequests = this.getInFlightRequestCount(sessionId) === 0;
                 this.saveSessions(sessionId, { immediate: noMoreRequests ? true : false });

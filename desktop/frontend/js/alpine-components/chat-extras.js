@@ -157,6 +157,7 @@ export function chatExtras(makeId) {
         // ---- Voice ----
         speakingMessageId: null,
         listening: false,
+        voiceActive: false,
         recognition: null,
         canSpeak: 'speechSynthesis' in window,
         // The desktop app has the API but no speech service behind it.
@@ -174,10 +175,12 @@ export function chatExtras(makeId) {
                 this.recognition.onresult = null;
                 this.recognition.onerror = null;
                 this.recognition.onend = null;
-                this.recognition.abort();
+                // stop(), not abort(): iPhone Safari may leave the microphone unusable after abort().
+                this.recognition.stop();
                 this.recognition = null;
             }
             this.listening = false;
+            this.voiceActive = false;
         },
 
         toggleReadAloud(message) {
@@ -233,8 +236,11 @@ export function chatExtras(makeId) {
             recognition.onerror = event => {
                 this.voiceError = `Voice typing stopped: ${event.error}`;
             };
+            recognition.onspeechstart = () => { this.voiceActive = true; };
+            recognition.onspeechend = () => { this.voiceActive = false; };
             recognition.onend = () => {
                 this.listening = false;
+                this.voiceActive = false;
             };
             this.recognition = recognition;
             this.listening = true;

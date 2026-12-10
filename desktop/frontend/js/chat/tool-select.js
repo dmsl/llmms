@@ -4,6 +4,7 @@
 // is ever out of reach.
 
 import { bm25Scores } from '../rag/search.js';
+import { GREEK_WORDS } from '../web-tools.js';
 import { clipMiddle } from './agent.js';
 import { estimateTokens } from './context.js';
 
@@ -21,7 +22,7 @@ const clip = (text, max) => (text.length > max ? `${text.slice(0, max)}…` : te
 const firstSentence = tool => clip(String(tool.description || '').trim().split(/(?<=\.)\s|\n/)[0], 300);
 
 // What a tool is searched by.
-const indexText = tool => `${tool.name.replace(/[_-]+/g, ' ')}. ${firstSentence(tool)}`;
+const indexText = tool => `${tool.name.replace(/[_-]+/g, ' ')}. ${firstSentence(tool)} ${GREEK_WORDS[tool.name] || ''}`.trim();
 
 // Types, names, enums and required fields stay; only prose is cut.
 function shorten(schema) {
