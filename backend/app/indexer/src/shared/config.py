@@ -11,7 +11,6 @@ GENERAL_CLASSIFIER_SAFETY_FACTOR = 3 # 3% goes to general classifier to smooth r
 DATASET = "open-llm-leaderboard/contents"
 CACHE = Path("./.cache/hf_models")
 
-HF_TOKEN = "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"
 # MODEL_DIR = Path("enter path to local models here")  # if you have local models, put the path here
 # GGUF_METADATA_SIMILARITY_THRESHOLD = 0.7  # 70% similarity to consider same family
 # UNUSED_FILES = "_DISABLED"
