@@ -1,0 +1,20 @@
+/* The picture of one LLMMS Lookup, on the demo pages and in the chat */
+.p2p-tree { display: block; width: 100%; margin: 0 auto; }
+.p2p-ask { fill: none; stroke: var(--accent); stroke-width: 1.5; opacity: 0; transition: opacity 0.4s; }
+.p2p-ask.shown { opacity: 0.55; }
+.p2p-node, .p2p-column { opacity: 0.12; transition: opacity 0.4s; }
+.p2p-node.shown, .p2p-column.shown { opacity: 1; }
+.p2p-column { font-size: 12px; fill: var(--muted); }
+.p2p-node rect { fill: var(--surface-elevated); stroke: color-mix(in srgb, var(--accent) 45%, transparent); }
+.p2p-node text { font-size: 13px; fill: var(--text); }
+.p2p-node rect.me { fill: var(--accent); stroke: var(--accent); }
+.p2p-node text.me { fill: #fff; font-weight: 600; }
+.p2p-node rect.keeper { stroke: var(--accent); stroke-width: 2.5; }
+.p2p-node rect.silent { stroke: #c62828; stroke-dasharray: 4; }
+.p2p-chosen, .p2p-run { opacity: 0.12; transition: opacity 0.5s; }
+.found .p2p-chosen, .found .p2p-run { opacity: 1; }
+.p2p-run { fill: none; stroke: #2f9e5b; stroke-width: 2; }
+.p2p-chosen rect { fill: #2f9e5b; }
+.p2p-chosen text { font-size: 13px; font-weight: 600; fill: #fff; }
+.p2p-chosen .p2p-column-name { font-size: 12px; font-weight: 400; fill: var(--muted); }
+.found .p2p-node rect.picked { stroke: #2f9e5b; stroke-width: 3; }

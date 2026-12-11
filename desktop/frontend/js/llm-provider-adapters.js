@@ -1075,8 +1075,9 @@ function nodeModels(models, entries) {
 function emitNodeDetails(payload, handlers) {
   const selection = payload?.llmms?.selection;
   if (selection?.needs) emitEvent(handlers, { type: 'select', capabilities: selection.needs.map(([name, weight]) => ({ name, weight })), ranked: selection.ranked, offered: selection.offered });
-  const peer = payload?.llmms?.route?.[0]?.[0];
-  if (peer) emitEvent(handlers, { type: 'served_model', model: payload.model, peer: peer.slice(-6) });
+  const route = payload?.llmms?.route;
+  const peer = route?.[0]?.[0];
+  if (peer) emitEvent(handlers, { type: 'served_model', model: payload.model, peer: peer.slice(-6), route });
 }
 
 // The model "auto" picked, kept for the later steps of the same reply (a tool result going back

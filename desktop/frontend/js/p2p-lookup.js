@@ -20,7 +20,7 @@
 
   // Left to right: this peer, then the peers it asked in each round. A line comes from the
   // peer whose reply named the next one; the questions themselves are all sent by this peer.
-  function tree(lookup, me) {
+  function tree(lookup, me, root) {
     const rounds = lookup.discover.rounds;
     const keepers = new Set(lookup.discover.records_from);       // those that gave the list
     const COLUMN = 120, ROW = 40, WIDTH = 78, HEIGHT = 28, TOP = 26;
@@ -51,7 +51,7 @@
           lines.append(shape('path', { d: `M${x1} ${y1} C${mid} ${y1} ${mid} ${y2} ${x} ${y2}` }, `p2p-ask when-${i}`));
         }
         placed.set(n, { x, y });
-        const link = shape('a', { href: `../peer${n}/` }, `p2p-node when-${i}`);
+        const link = shape('a', { href: `${root}peer${n}/` }, `p2p-node when-${i}`);
         const kind = [!i && 'me', keepers.has(n) && i && 'keeper', n === chosen && i && 'picked', step && !step.answered && 'silent'].filter(Boolean).join(' ');
         link.append(shape('rect', { x, y, width: WIDTH, height: HEIGHT, rx: 4 }, kind));
         const text = shape('text', { x: x + WIDTH / 2, y: y + 19, 'text-anchor': 'middle' }, kind);
@@ -72,7 +72,7 @@
       const group = shape('g', {}, 'p2p-chosen');
       const title = shape('text', { x: x + WIDTH / 2, y: 14, 'text-anchor': 'middle' }, 'p2p-column-name');
       title.textContent = 'chosen';
-      const link = shape('a', { href: `../peer${chosen}/` });
+      const link = shape('a', { href: `${root}peer${chosen}/` });
       const text = shape('text', { x: x + WIDTH / 2, y: y + 19, 'text-anchor': 'middle' });
       text.textContent = chosen === me ? `peer${chosen} (you)` : `peer${chosen}`;
       link.append(shape('rect', { x, y, width: WIDTH, height: HEIGHT, rx: 4 }), text);
@@ -103,6 +103,57 @@
     item.append(el('span', String(number), 'p2p-number'), body);
     return item;
   }
+
+  // Shows the picture as it is after `done` rounds.
+  function reveal(node, rounds, done) {
+    node.querySelectorAll('.p2p-ask, .p2p-node, .p2p-column').forEach(item => {
+      item.classList.toggle('shown', done >= Number(item.getAttribute('class').match(/when-(\d+)/)[1]));
+    });
+    node.classList.toggle('found', done >= rounds.length);
+  }
+
+  // Only the picture, animated, for the chat. A wide one scrolls on a phone instead of shrinking.
+  function animated(svg, rounds) {
+    const node = el('div');
+    svg.style.minWidth = `${Math.min(460, svg.viewBox.baseVal.width)}px`;
+    node.append(svg);
+    reveal(node, rounds, 0);
+    for (let i = 0; i <= rounds.length; i++) setTimeout(() => reveal(node, rounds, i), ROUND_MS * i + 50);
+    return node;
+  }
+
+  // The demo's search. Its peers open in a new tab.
+  window.lookupGraph = function (lookup, { me, root }) {
+    const svg = tree(lookup, me, root);
+    svg.querySelectorAll('a').forEach(link => link.setAttribute('target', '_blank'));
+    return animated(svg, lookup.discover.rounds);
+  };
+
+  // A node's answer says who ran it, as (peer, first layer, end layer): one device, or several
+  // that each run a part of the model.
+  window.routeGraph = function (route) {
+    const COLUMN = 120, WIDTH = 90, HEIGHT = 28, TOP = 26;
+    const split = route.length > 1;
+    const size = { w: (route.length + 1) * COLUMN, h: TOP + HEIGHT + (split ? 20 : 4) };
+    const svg = shape('svg', { viewBox: `0 0 ${size.w} ${size.h}`, role: 'img', 'aria-label': 'The peers that ran the model' }, 'p2p-tree');
+    svg.style.maxWidth = `${size.w * 1.15}px`;
+    const text = (words, x, y, cls) => {
+      const e = shape('text', { x, y, 'text-anchor': 'middle' }, cls);
+      e.textContent = words;
+      return e;
+    };
+    [null, ...route].forEach((stage, i) => {
+      const x = i * COLUMN + (COLUMN - WIDTH) / 2, middle = x + WIDTH / 2;
+      if (i) svg.append(shape('path', { d: `M${x - COLUMN + WIDTH} ${TOP + HEIGHT / 2} L${x} ${TOP + HEIGHT / 2}` }, `p2p-ask when-${i}`));
+      const box = shape('g', {}, `p2p-node when-${i}`);
+      const kind = stage ? 'picked' : 'me';
+      box.append(shape('rect', { x, y: TOP, width: WIDTH, height: HEIGHT, rx: 4 }, kind),
+        text(stage ? `peer${stage[0].slice(-6)}` : 'this node', middle, TOP + 19, kind));
+      svg.append(text(stage ? split ? `part ${i}` : 'ran it' : 'asked', middle, 14, `p2p-column when-${i}`), box);
+      if (stage && split) svg.append(text(`layers ${stage[1]}–${stage[2] - 1}`, middle, TOP + HEIGHT + 15, `p2p-column when-${i}`));
+    });
+    return animated(svg, route);
+  };
 
   // Returns { node, play(), run(text, kind) }.
   window.lookupView = function (lookup, { me, details }) {
@@ -146,7 +197,7 @@
     const key = el('figcaption');
     [['keeper', 'gave the list of holders'], ['ready', 'ready'], ['seeder', 'has it, not loaded'], ['busy', 'busy']]
       .forEach(([kind, words]) => key.append(el('span', words, `p2p-key ${kind}`)));
-    picture.append(tree(lookup, me), holderList(lookup), key,
+    picture.append(tree(lookup, me, '../'), holderList(lookup), key,
       el('p', 'Thin lines show who named whom; you send every question yourself. The green line goes to the peer chosen to answer.', 'p2p-note'));
     const grid = el('div', undefined, 'p2p-visual');
     grid.append(picture, steps);
@@ -154,12 +205,7 @@
     node.append(grid);
     if (details) node.append(details);
 
-    const show = (done) => {
-      node.querySelectorAll('.p2p-ask, .p2p-node, .p2p-column').forEach(item => {
-        item.classList.toggle('shown', done >= Number(item.getAttribute('class').match(/when-(\d+)/)[1]));
-      });
-      node.classList.toggle('found', done >= rounds.length);
-    };
+    const show = done => reveal(node, rounds, done);
     show(rounds.length);
 
     return {

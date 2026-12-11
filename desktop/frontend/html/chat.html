@@ -26,10 +26,11 @@
     </script>
 
     <!-- Design System -->
-    <link href="../css/design-system.css?v=12111059" rel="stylesheet">
+    <link href="../css/design-system.css?v=12111938" rel="stylesheet">
+    <link href="../css/p2p-graph.css?v=12111938" rel="stylesheet">
 
     <!-- Tailwind CSS - Local compiled version -->
-    <link href="../dist/output.css?v=12111059" rel="stylesheet">
+    <link href="../dist/output.css?v=12111938" rel="stylesheet">
     
     <!-- Alpine.js from CDN for Electron compatibility -->
     <!-- Component registration happens BEFORE Alpine starts -->
@@ -43,12 +44,12 @@
     </script>
     
     <!-- Font Awesome for icons -->
-    <link href="../vendor/fontawesome/css/all.min.css?v=12111059" rel="stylesheet">
+    <link href="../vendor/fontawesome/css/all.min.css?v=12111938" rel="stylesheet">
     
     <!-- Marked.js for Markdown parsing -->
-    <script src="../vendor/dompurify/purify.min.js?v=12111059"></script>
-    <script src="../js/safe-html.js?v=12111059"></script>
-    <script src="../vendor/marked/marked.umd.js?v=12111059"></script>
+    <script src="../vendor/dompurify/purify.min.js?v=12111938"></script>
+    <script src="../js/safe-html.js?v=12111938"></script>
+    <script src="../vendor/marked/marked.umd.js?v=12111938"></script>
 
     <!-- KaTeX, highlight.js, mammoth and PDF.js are fetched when first needed: js/lazy-libs.js -->
     
@@ -2244,7 +2245,7 @@
                                         x-transition
                                         class="custom-scrollbar"
                                         style="position:absolute; bottom:calc(100% + 8px); left:0; z-index:200; min-width:200px; max-height:256px; overflow-y:auto; background:var(--surface-elevated); border:1px solid var(--border); border-radius:var(--radius); padding:4px 0; box-shadow:0 8px 24px rgba(106,66,194,0.12);">
-                                        <div style="padding:6px 12px; font-size:0.6rem; letter-spacing:0.2em; text-transform:uppercase; color:var(--muted); border-bottom:1px solid var(--border); margin-bottom:4px;">Models</div>
+                                        <div style="padding:6px 12px; font-size:0.6rem; letter-spacing:0.2em; text-transform:uppercase; color:var(--muted); border-bottom:1px solid var(--border); margin-bottom:4px;">Models<button type="button" x-show="peer2peer" @click.stop="refreshModels()" :disabled="modelsRefreshing" title="Look for new models" aria-label="Look for new models" style="margin-left:8px; padding:0 4px; background:none; border:none; cursor:pointer; color:var(--accent); font-size:0.7rem;"><i class="fas fa-rotate-right" :class="modelsRefreshing && 'fa-spin'"></i></button></div>
                                         <template x-for="model in availableModels" :key="model.id">
                                             <button
                                                 @click="selectModel(model.id); open = false"
@@ -2667,14 +2668,13 @@
         <template x-if="p2pShown?.p2p">
             <div>
                 <p><strong x-text="p2pShown.p2p.model"></strong><span x-show="p2pShown.p2p.peer" x-text="` answered on peer${p2pShown.p2p.peer}`"></span></p>
+                <h4 x-show="p2pShown.p2p.route">Who ran it</h4>
+                <div x-ref="p2pGraph" style="overflow-x: auto"></div>
                 <template x-if="p2pShown.p2p.lookup">
                     <div>
                         <h4>How the network found it</h4>
-                        <p x-show="!p2pShown.p2p.lookup.rounds.length">The asked peer already knew who has it.</p>
-                        <template x-for="(round, i) in p2pShown.p2p.lookup.rounds" :key="i">
-                            <p x-text="`Round ${i + 1}: asked ${round.map(n => 'peer' + n).join(', ')}`"></p>
-                        </template>
-                        <p x-text="`Peers that have the model: ${p2pShown.p2p.lookup.holders.map(n => 'peer' + n).join(', ') || 'none'}`"></p>
+                        <p x-show="p2pShown.p2p.lookup.discover && !p2pShown.p2p.lookup.discover.rounds.length">The asked peer already knew who has it.</p>
+                        <p x-text="`Peers that have the model: ${(p2pShown.p2p.lookup.discover || p2pShown.p2p.lookup).holders.map(n => 'peer' + n).join(', ') || 'none'}`"></p>
                     </div>
                 </template>
                 <template x-if="p2pShown.p2p.select">
@@ -2857,8 +2857,8 @@
     </script>
 
     <!-- MCP Browser Client for Web Mode (Remote MCP servers only) -->
-    <script src="../js/mcp-browser-client.js?v=12111059"></script>
-    <script src="../js/mcp-config-manager.js?v=12111059"></script>
+    <script src="../js/mcp-browser-client.js?v=12111938"></script>
+    <script src="../js/mcp-config-manager.js?v=12111938"></script>
     
     <!-- Agent Integration (Electron + Web unified interface) -->
     <script type="module">
@@ -3168,9 +3168,10 @@
             </div>
         </div>
     </div>
-<script src="../js/p2p-desktop.js?v=12111059"></script>
-    <script src="../js/p2p-models.js?v=12111059"></script>
-    <script src="../js/p2p-demo.js?v=12111059"></script>
-    <script src="../js/ds-theme.js?v=12111059"></script>
+<script src="../js/p2p-desktop.js?v=12111938"></script>
+    <script src="../js/p2p-models.js?v=12111938"></script>
+    <script src="../js/p2p-lookup.js?v=12111938"></script>
+    <script src="../js/p2p-demo.js?v=12111938"></script>
+    <script src="../js/ds-theme.js?v=12111938"></script>
 </body>
 </html>
