@@ -121,8 +121,13 @@
         if (route && signal) picked.set(signal, answer.model);
         emit({ type: 'served_model', model: answer.model, peer: answer.served_by });
         const search = answer.lookup?.discover;
+        // What the picture of the search needs, kept with the reply.
         if (search) emit({ type: 'lookup', lookup: {
-            rounds: search.rounds.map(round => round.map(step => step.peer)), holders: search.holders.map(holder => holder.peer)
+            model: answer.model, asked: PEER, endpoint: { peer: answer.served_by },
+            discover: {
+                rounds: search.rounds.map(round => round.map(({ peer, new: named, answered, returned }) => ({ peer, new: named, answered, returned }))),
+                records_from: search.records_from, holders: search.holders.map(holder => holder.peer)
+            }
         } });
         const choice = answer.choices[0];
         return { text: choice.message.content || '', message: choice.message, finishReason: choice.finish_reason || 'stop', usage: answer.usage };

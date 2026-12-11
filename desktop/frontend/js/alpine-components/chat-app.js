@@ -501,6 +501,7 @@ function chatApp() {
         interactionMode: 'agent',
         availableModels: [],
         modelsLoading: true,
+        modelsRefreshing: false,
         legacyLocalRagEnabled: true,
         localRagManagerOpen: false,
         localRagMode: 'hybrid-fallback',
@@ -3403,22 +3404,47 @@ function chatApp() {
             }
         },
 
+        // The provider's chat models, as the model list shows them.
+        async fetchModels() {
+            const models = this.filterChatModels(await loadAvailableModels({ force: this.peer2peer }));
+            // Peer-to-peer: "Auto" comes first.
+            if (this.peer2peer) models.sort((a, b) => (b.id === 'auto') - (a.id === 'auto'));
+            return models.map(model => {
+                const inferred = this.detectModelCapabilities(model.id || model.displayName || '');
+                return {
+                    ...model,
+                    tools: model.toolSupport === true,
+                    iconVision: model.vision === true || inferred.vision === true,
+                    iconTools: model.toolSupport === true || inferred.tools === true,
+                    iconThinking: model.thinking === true || inferred.thinking === true
+                };
+            });
+        },
+
+        // Peer2Peer's refresh button: ask the network again. What is listed stays where it is;
+        // only models that are new are added at the end.
+        async refreshModels() {
+            if (this.modelsRefreshing) return;
+            this.modelsRefreshing = true;
+            const network = window.LLM_PROVIDER_SETTINGS;
+            try {
+                const fresh = await this.fetchModels();
+                // Peer2Peer was switched meanwhile: this list is not the one shown now.
+                if (window.LLM_PROVIDER_SETTINGS !== network) return;
+                this.availableModels = [...this.availableModels, ...fresh.filter(model => !this.availableModels.some(old => old.id === model.id))];
+                if (!this.selectedModel && fresh.some(model => model.id === 'auto')) this.selectedModel = 'auto';
+            } catch (error) {
+                console.warn('[ChatApp] Could not refresh the models:', error);
+                this.showNotice('The network did not answer.');
+            } finally {
+                this.modelsRefreshing = false;
+            }
+        },
+
         async loadModels() {
             this.modelsLoading = true;
             try {
-                const models = this.filterChatModels(await loadAvailableModels({ force: this.peer2peer }));
-                // Peer-to-peer: "Auto" comes first.
-                if (this.peer2peer) models.sort((a, b) => (b.id === 'auto') - (a.id === 'auto'));
-                this.availableModels = models.map(model => {
-                    const inferred = this.detectModelCapabilities(model.id || model.displayName || '');
-                    return {
-                        ...model,
-                        tools: model.toolSupport === true,
-                        iconVision: model.vision === true || inferred.vision === true,
-                        iconTools: model.toolSupport === true || inferred.tools === true,
-                        iconThinking: model.thinking === true || inferred.thinking === true
-                    };
-                });
+                this.availableModels = await this.fetchModels();
 
                 if (this.availableModels.length > 0) {
                     const selectedStillExists = this.availableModels.some(model => model.id === this.selectedModel);
@@ -4820,6 +4846,7 @@ function chatApp() {
             
             let assistantMessageId = null;
             let requestId = null;
+            let goneModel = false;
             try {
                 // Check if this is the first assistant message or if model changed
                 const previousAssistantMessages = sessionMessages.filter(m => m.role === 'assistant');
@@ -5137,6 +5164,10 @@ function chatApp() {
                     });
                 }
                 this.saveSessions(sessionId);
+                // Peer2Peer: the picked model has left the network since it was listed. Auto answers.
+                goneModel = this.peer2peer && activeModelId !== 'auto' && !queuedEntries.length
+                    && /no peer (offers|can run|can serve)|unknown model/i.test(error?.message || '')
+                    && this.availableModels.some(model => model.id === 'auto');
             } finally {
                 if (requestId) {
                     this.unregisterInFlightRequest(sessionId, requestId);
@@ -5145,6 +5176,12 @@ function chatApp() {
                 }
                 const noMoreRequests = this.getInFlightRequestCount(sessionId) === 0;
                 this.saveSessions(sessionId, { immediate: noMoreRequests ? true : false });
+            }
+
+            if (goneModel && this.currentSession === sessionId) {
+                this.selectedModel = 'auto';
+                this.showNotice(`${activeModelId} is no longer on the network, so Auto picks a model.`);
+                await this.regenerateReply(this.getMessageById(assistantMessageId, sessionId));
             }
         },
 
@@ -5162,7 +5199,7 @@ function chatApp() {
                     message.model = event.model;
                     message.peer = event.peer || null;
                     message.showModelInfo = true;
-                    message.p2p = { ...message.p2p, model: event.model, peer: event.peer || null };
+                    message.p2p = { ...message.p2p, model: event.model, peer: event.peer || null, route: event.route };
                     this.saveSessions(sessionId, { immediate: false });
                 }
                 return;

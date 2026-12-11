@@ -162,6 +162,14 @@ export function chatExtras(makeId) {
         openP2p(message) {
             this.p2pShown = message;
             this.$refs.p2pDialog.showModal();
+            // The picture of the network, drawn again each time so it appears step by step: the
+            // demo's search, or the peers a node says ran the answer.
+            this.$nextTick(() => {
+                const { lookup, route } = message.p2p;
+                const graph = lookup?.discover ? window.lookupGraph(lookup, { me: lookup.asked, root: '/llmms/' })
+                    : route ? window.routeGraph(route) : null;
+                this.$refs.p2pGraph.replaceChildren(...graph ? [graph] : []);
+            });
         },
 
         // ---- Reply settings, shared by all chats ----
