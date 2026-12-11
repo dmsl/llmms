@@ -25,6 +25,11 @@ def get_ollama_embedding(text, model=None):
         else:
             raise Exception("Embedding data not found in the response.")
     except Exception as e:
+        # The model reads only a short text at once: a longer one is read in two halves.
+        if "context length" in str(e) and len(text) > 1:
+            middle = len(text) // 2
+            halves = get_ollama_embedding(text[:middle], model), get_ollama_embedding(text[middle:], model)
+            return [(a + b) / 2 for a, b in zip(*halves)]
         raise Exception(f"Failed to get embedding using Ollama library: {str(e)}")
 
 

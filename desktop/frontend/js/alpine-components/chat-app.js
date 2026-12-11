@@ -472,7 +472,6 @@ function chatApp() {
         currentSession: null,
         currentWorkspaceFilter: 'all', // all | unassigned | workspace
         selectedWorkspaceId: null,
-        sidebarSearchQuery: '',
         workspacesCollapsed: false,
         allChatsCollapsed: false,
         workspaceExpanded: {},
@@ -958,6 +957,9 @@ function chatApp() {
         
         async init() {
             window.chatAppState = this;
+            // A shared link carries a question. It is taken out of the address, so a reload does not ask again.
+            const sharedQuery = new URLSearchParams(location.search).get('query')?.trim();
+            if (sharedQuery) history.replaceState(null, '', location.pathname);
             this.preloadSearchModel();
             const shouldAutoOpenOnboarding = !localStorage.getItem(ONBOARDING_STORAGE_KEY);
             const pwaEvents = getEventManager('chat-app-pwa-install');
@@ -1013,7 +1015,7 @@ function chatApp() {
                 }
             });
 
-            if (shouldAutoOpenOnboarding) {
+            if (shouldAutoOpenOnboarding && !sharedQuery) {
                 this.$nextTick(() => this.openOnboarding());
             } else {
                 this.$nextTick(() => this.maybeShowAddToHomePrompt());
@@ -1054,6 +1056,13 @@ function chatApp() {
                 // Messages already in the chat appear at once; only later ones fade in.
                 this.chatReady = true;
             });
+
+            // Without tools: a link must not make the visitor's tools do things.
+            if (sharedQuery) {
+                this.newChat(null);
+                this.userInput = sharedQuery;
+                this.sendMessage({ tools: false });
+            }
             
             this.$watch('currentSession', () => {
                 this.closeCitation();
@@ -2728,7 +2737,6 @@ function chatApp() {
         },
 
         getVisibleSessions() {
-            const query = (this.sidebarSearchQuery || '').trim().toLowerCase();
             let items;
             if (this.currentWorkspaceFilter === 'workspace' && this.selectedWorkspaceId) {
                 items = this.sessions.filter(s => s.workspaceId === this.selectedWorkspaceId);
@@ -2737,13 +2745,7 @@ function chatApp() {
             } else {
                 items = this.sessions;
             }
-
-            if (!query) return items;
-            return items.filter(s => (s.name || '').toLowerCase().includes(query));
-        },
-
-        clearSidebarSearch() {
-            this.sidebarSearchQuery = '';
+            return items;
         },
 
         toggleWorkspacesCollapsed() {
@@ -2765,32 +2767,16 @@ function chatApp() {
             };
         },
 
-        getSearchResultCount() {
-            const query = (this.sidebarSearchQuery || '').trim();
-            if (!query) return null;
-            return this.getVisibleSessions().length;
-        },
-
         getWorkspaceListForSidebar() {
-            const query = (this.sidebarSearchQuery || '').trim().toLowerCase();
-            if (!query) {
-                return this.workspaces;
-            }
-            return this.workspaces.filter(w => (w.name || '').toLowerCase().includes(query));
+            return this.workspaces;
         },
 
         getSessionsForWorkspace(workspaceId) {
-            const query = (this.sidebarSearchQuery || '').trim().toLowerCase();
-            const items = this.sessions.filter(s => s.workspaceId === workspaceId);
-            if (!query) return items;
-            return items.filter(s => (s.name || '').toLowerCase().includes(query));
+            return this.sessions.filter(s => s.workspaceId === workspaceId);
         },
 
         getUnassignedSessions() {
-            const query = (this.sidebarSearchQuery || '').trim().toLowerCase();
-            const items = this.sessions.filter(s => !s.workspaceId);
-            if (!query) return items;
-            return items.filter(s => (s.name || '').toLowerCase().includes(query));
+            return this.sessions.filter(s => !s.workspaceId);
         },
 
         isWorkspaceActive(workspaceId) {
@@ -4803,7 +4789,7 @@ function chatApp() {
             }
         },
 
-        async sendMessage() {
+        async sendMessage({ tools = true } = {}) {
             if (!this.userInput.trim()) return;
 
             // Ensure a valid session exists before sending. Create one only
@@ -4928,7 +4914,7 @@ function chatApp() {
                 // Everything before this question; askAgent appends the question itself.
                 const earlierMessages = sessionMessages.slice(0, sessionMessages.findIndex(m => m.id === userMessage.id));
 
-                const canUseAgent = this.interactionMode === 'agent';
+                const canUseAgent = tools && this.interactionMode === 'agent';
 
                 // Get MCP tools only for Agent mode (don't start with basicToolSchemas in web mode)
                 let toolSchemas = [];
@@ -5246,14 +5232,22 @@ function chatApp() {
                     message.model = event.model;
                     message.peer = event.peer || null;
                     message.showModelInfo = true;
+                    message.p2p = { ...message.p2p, model: event.model, peer: event.peer || null };
                     this.saveSessions(sessionId, { immediate: false });
                 }
+                return;
+            }
+
+            // Peer2Peer demo: who was asked, round by round, and who holds the model.
+            if (event.type === 'lookup') {
+                message.p2p = { ...message.p2p, lookup: event.lookup };
                 return;
             }
 
             // Peer2Peer demo: what Select found the question needs, shown beside the model's name.
             if (event.type === 'select') {
                 message.capabilities = event.capabilities.slice(0, 3);
+                message.p2p = { ...message.p2p, select: { needs: event.capabilities, ranked: event.ranked || [], offered: event.offered } };
                 return;
             }
 

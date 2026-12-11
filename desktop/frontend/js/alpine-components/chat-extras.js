@@ -72,6 +72,96 @@ export function chatExtras(makeId) {
             this.sessions.unshift(fork);
             this.selectSession(fork.id);
             this.saveSessions();
+            // The copy looks like the original, so say that it is a new chat.
+            this.branched = true;
+            setTimeout(() => { this.branched = false; }, 500);
+            this.showNotice(`Branched from “${source.name}”`);
+        },
+
+        // ---- Short notices that go away ----
+        notice: '',
+        noticeTimer: null,
+        branched: false,
+
+        showNotice(text) {
+            this.notice = text;
+            clearTimeout(this.noticeTimer);
+            this.noticeTimer = setTimeout(() => { this.notice = ''; }, 3000);
+        },
+
+        // ---- Share: a link that asks the same question ----
+        async shareMessage(message) {
+            const index = this.messages.findIndex(m => m.id === message.id);
+            const prompt = this.messages.slice(0, index).reverse().find(m => m.role === 'user')?.content;
+            if (!prompt) return;
+            const url = `${location.origin}${location.pathname}?query=${encodeURIComponent(prompt)}`;
+            if (url.length > 8000) {
+                this.showNotice('This question is too long to share as a link.');
+                return;
+            }
+            try {
+                await navigator.clipboard.writeText(url);
+                this.showNotice('Link copied');
+            } catch {
+                window.prompt('Copy this link:', url);
+            }
+        },
+
+        // ---- Search in chats and workspaces ----
+        findText: '',
+
+        openSearch() {
+            this.findText = '';
+            this.$refs.searchDialog.showModal();
+        },
+
+        searchResults() {
+            const query = this.findText.trim().toLowerCase();
+            if (!query) return [];
+            const around = text => {
+                const at = text.toLowerCase().indexOf(query);
+                return at < 0 ? '' : `${at > 30 ? '…' : ''}${text.slice(Math.max(0, at - 30), at + 90)}`;
+            };
+            const found = [];
+            for (const workspace of this.workspaces) {
+                if (`${workspace.name} ${workspace.description || ''}`.toLowerCase().includes(query)) {
+                    found.push({ key: workspace.id, workspace: workspace.id, icon: 'fa-folder', title: workspace.name, text: workspace.description || 'Workspace' });
+                }
+            }
+            for (const session of this.sessions) {
+                const title = session.name || 'Chat';
+                if (title.toLowerCase().includes(query)) {
+                    found.push({ key: session.id, session: session.id, icon: 'fa-message', title, text: 'Chat' });
+                }
+                for (const message of session.messages || []) {
+                    if (message.role !== 'user' && message.role !== 'assistant') continue;
+                    const text = around(messagePlainText(message));
+                    if (text) found.push({ key: message.id, session: session.id, message: message.id, icon: 'fa-quote-left', title, text });
+                }
+                if (found.length >= 50) break;
+            }
+            return found.slice(0, 50);
+        },
+
+        openResult(result) {
+            this.$refs.searchDialog.close();
+            this.sidebarOpen = false;
+            if (result.workspace) {
+                this.selectWorkspace(result.workspace);
+                return;
+            }
+            this.selectSession(result.session);
+            if (result.message) {
+                setTimeout(() => document.querySelector(`[data-message="${result.message}"]`)?.scrollIntoView({ block: 'center' }), 150);
+            }
+        },
+
+        // ---- How Peer2Peer found and answered a reply ----
+        p2pShown: null,
+
+        openP2p(message) {
+            this.p2pShown = message;
+            this.$refs.p2pDialog.showModal();
         },
 
         // ---- Reply settings, shared by all chats ----
@@ -119,7 +209,7 @@ export function chatExtras(makeId) {
             if (!prompt) return;
             this.userInput = prompt.text;
             this.promptMenuIndex = 0;
-            this.$nextTick(() => document.querySelector('#input-area textarea')?.focus());
+            this.sendMessage();
         },
 
         handlePromptKeys(event) {
@@ -171,6 +261,7 @@ export function chatExtras(makeId) {
 
         // Detach the handlers first, so late results cannot refill the message box.
         stopVoiceInput() {
+            clearTimeout(this.silenceTimer);
             if (this.recognition) {
                 this.recognition.onresult = null;
                 this.recognition.onerror = null;
@@ -215,8 +306,9 @@ export function chatExtras(makeId) {
 
         toggleVoiceInput() {
             this.voiceError = '';
+            // Stopping sends what was said: see onend below.
             if (this.listening) {
-                this.stopVoiceInput();
+                this.recognition?.stop();
                 return;
             }
             // Some browsers send the audio to their vendor, so ask once.
@@ -230,17 +322,25 @@ export function chatExtras(makeId) {
             const before = this.userInput ? `${this.userInput.trimEnd()} ` : '';
             recognition.interimResults = true;
             recognition.continuous = true;
+            let heard = false;
             recognition.onresult = event => {
                 this.userInput = before + Array.from(event.results, result => result[0].transcript).join('');
+                heard = true;
+                // Two seconds of silence ends it.
+                clearTimeout(this.silenceTimer);
+                this.silenceTimer = setTimeout(() => recognition.stop(), 2000);
             };
             recognition.onerror = event => {
+                heard = false;
                 this.voiceError = `Voice typing stopped: ${event.error}`;
             };
             recognition.onspeechstart = () => { this.voiceActive = true; };
             recognition.onspeechend = () => { this.voiceActive = false; };
             recognition.onend = () => {
+                clearTimeout(this.silenceTimer);
                 this.listening = false;
                 this.voiceActive = false;
+                if (heard) this.sendMessage();
             };
             this.recognition = recognition;
             this.listening = true;

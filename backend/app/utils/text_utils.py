@@ -1,3 +1,4 @@
+import textwrap
 import requests
 import json
 import logging
@@ -221,7 +222,8 @@ def summarize_text(text, model="mistral-small"):
     return ""
 
 
-def semantic_chunks(text: str, max_words: int = 220, overlap_words: int = 40) -> List[str]:
+def semantic_chunks(text: str, max_words: int = 220, overlap_words: int = 40,
+                    max_chars: int = 1000, overlap_chars: int = 200) -> List[str]:
     """
     Split text into semantic chunks that preserve sentence boundaries.
     
@@ -229,6 +231,8 @@ def semantic_chunks(text: str, max_words: int = 220, overlap_words: int = 40) ->
         text: The text to chunk
         max_words: Maximum words per chunk
         overlap_words: Number of words to overlap between chunks
+        max_chars: Maximum characters per chunk
+        overlap_chars: Maximum characters of the overlap
     
     Returns:
         List of text chunks
@@ -242,28 +246,22 @@ def semantic_chunks(text: str, max_words: int = 220, overlap_words: int = 40) ->
         # Fallback if NLTK fails
         sentences = text.split('. ')
     
+    # A piece must also be short enough for the embedding model, which reads 512 tokens.
+    # Words alone do not tell: Greek, code and tables take many more tokens per word.
     chunks = []
-    current = []
-    current_len = 0
-
+    current = ""
     for sentence in sentences:
-        sentence_len = len(sentence.split())
-        
-        if current_len + sentence_len > max_words and current:
-            # Save current chunk
-            chunk_text = " ".join(current)
-            chunks.append(chunk_text)
-            
-            # Create overlap: keep last N words
-            overlap_text = " ".join(chunk_text.split()[-overlap_words:])
-            current = [overlap_text, sentence]
-            current_len = len(overlap_text.split()) + sentence_len
-        else:
-            current.append(sentence)
-            current_len += sentence_len
+        # A sentence longer than a piece (a table, code) is cut between words.
+        for part in textwrap.wrap(sentence, max_chars - overlap_chars):
+            too_long = len(current) + len(part) >= max_chars or len(f"{current} {part}".split()) > max_words
+            if current and too_long:
+                chunks.append(current)
+                # The next piece starts with the end of this one.
+                current = " ".join(current.split()[-overlap_words:])[-overlap_chars:]
+            current = f"{current} {part}".strip()
 
     # Add the last chunk
     if current:
-        chunks.append(" ".join(current))
+        chunks.append(current)
 
     return chunks if chunks else [text]
