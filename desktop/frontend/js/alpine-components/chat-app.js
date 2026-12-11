@@ -117,7 +117,6 @@ import {
     getProviderLabel,
     normalizeProviderSettings
 } from '../llm-provider-adapters.js';
-import { basicToolSchemas } from '../tools.js';
 import { ConversationManager } from '../conversation-manager.js';
 import { getEventManager, cleanupComponent } from '../utils/event-manager.js';
 import { getTimerManager, cleanupTimers } from '../utils/timer-manager.js';
@@ -779,36 +778,12 @@ function chatApp() {
                 this.saveLLMSettings();
             },
             async loadServers() {
-                if (window.desktop?.isElectron && window.desktop?.getMCPConfig) {
-                    // Desktop mode: Load from Electron config
-                    const config = await window.desktop.getMCPConfig();
-                    this.servers = config.servers || [];
-                } else if (window.mcpConfigManager) {
-                    // Web mode: Load from localStorage
+                if (window.mcpConfigManager) {
                     this.servers = window.mcpConfigManager.getServers();
                 }
             },
             async loadTools() {
-                if (window.desktop?.isElectron && window.desktop?.getToolsByServer) {
-                    // Desktop mode: Get tools from Electron
-                    this.toolsByServer = await window.desktop.getToolsByServer() || {};
-                    
-                    // Also build a flat list for compatibility
-                    this.tools = [];
-                    for (const serverName in this.toolsByServer) {
-                        const server = this.toolsByServer[serverName];
-                        if (server.tools) {
-                            this.tools.push(...server.tools.map(t => ({
-                                ...t,
-                                serverName: serverName,
-                                serverType: server.type
-                            })));
-                        }
-                    }
-                    
-                    console.log('[ChatApp] Loaded tools from', Object.keys(this.toolsByServer).length, 'servers');
-                } else if (window.mcpBrowserClient) {
-                    // Web mode: Get tools from browser client
+                if (window.mcpBrowserClient) {
                     this.tools = window.mcpBrowserClient.getAllTools();
                     
                     // Organize by server
@@ -824,21 +799,14 @@ function chatApp() {
                     }
                 }
             },
-            openConfigFile() {
-                if (window.desktop?.isElectron && window.desktop?.openMCPConfig) {
-                    window.desktop.openMCPConfig();
-                }
-            },
             onToolToggle(tool) {
-                if (window.desktop?.isElectron && window.desktop?.toggleTool) {
-                    window.desktop.toggleTool(tool.name, tool.enabled);
-                } else if (window.mcpConfigManager && window.mcpBrowserClient && tool?.serverName && tool?.name) {
+                if (window.mcpConfigManager && window.mcpBrowserClient && tool?.serverName && tool?.name) {
                     window.mcpBrowserClient.setToolEnabled(tool.serverName, tool.name, tool.enabled);
                     window.mcpConfigManager.setToolState(tool.serverName, tool.name, !!tool.enabled);
                 }
             },
             async toggleWebServerEnabled(server) {
-                if (window.desktop?.isElectron || !server?.name || !window.mcpConfigManager || !window.mcpBrowserClient) {
+                if (!server?.name || !window.mcpConfigManager || !window.mcpBrowserClient) {
                     return;
                 }
 
@@ -870,12 +838,7 @@ function chatApp() {
                 this.statusTick += 1;
             },
             async addWebServer() {
-                // Web-only: Add new remote MCP server
-                if (window.desktop?.isElectron) {
-                    alert('Use the config file editor for Electron mode');
-                    return;
-                }
-                
+                // Add a remote MCP server
                 this.newServerForm.error = '';
                 
                 // Validate
@@ -928,12 +891,7 @@ function chatApp() {
                 }
             },
             async removeWebServer(serverName) {
-                // Web-only: Remove remote MCP server
-                if (window.desktop?.isElectron) {
-                    alert('Use the config file editor for Electron mode');
-                    return;
-                }
-                
+                // Remove a remote MCP server
                 try {
                     // Disconnect if connected
                     if (window.mcpBrowserClient.isConnected(serverName)) {
@@ -1090,24 +1048,9 @@ function chatApp() {
                 this.persistLocalRagPrefs();
             });
             
-            // Set up MCP config modal and initialize MCP clients
-            if (window.desktop?.isElectron) {
-                // Electron mode: Load MCP config from desktop API
-                await this.mcpConfigModal.loadServers();
-                await this.mcpConfigModal.loadTools();
-                
-                // Listen for tools registered event
-                const eventMgr = getEventManager('chat-app-mcp');
-                eventMgr.add(window, 'mcp-tools-registered', async (e) => {
-                    console.log('[ChatApp] Tools registered:', e.detail);
-                    await this.mcpConfigModal.loadTools();
-                    await this.mcpConfigModal.loadServers();
-                });
-            } else {
-                // Web mode: Initialize browser MCP client and auto-connect
-                await this.initBrowserMCP();
+            // Connect the MCP servers; the desktop app has tools of its own as well.
+            await this.initBrowserMCP();
             await this.initDesktopAgent();
-            }
         },
 
         getCurrentOnboardingStep() {
@@ -4916,23 +4859,10 @@ function chatApp() {
 
                 const canUseAgent = tools && this.interactionMode === 'agent';
 
-                // Get MCP tools only for Agent mode (don't start with basicToolSchemas in web mode)
+                // MCP tools, only in Agent mode.
                 let toolSchemas = [];
                 
-                if (canUseAgent && window.desktop?.isElectron && window.desktop?.getMCPToolSchemas) {
-                    // Electron mode: Get desktop MCP tools + basic filesystem tools
-                    toolSchemas = [...basicToolSchemas];
-                    try {
-                        const mcpSchemas = await window.desktop.getMCPToolSchemas();
-                        if (mcpSchemas && Array.isArray(mcpSchemas)) {
-                            toolSchemas = [...toolSchemas, ...mcpSchemas];
-                            console.log(`[ChatApp] Loaded ${mcpSchemas.length} MCP tool schemas`);
-                        }
-                    } catch (error) {
-                        console.warn('[ChatApp] Failed to load MCP tool schemas:', error);
-                    }
-                } else if (canUseAgent && window.mcpBrowserClient) {
-                    // Web mode: Get browser MCP tools (no filesystem tools)
+                if (canUseAgent && window.mcpBrowserClient) {
                     const browserTools = window.mcpBrowserClient.getAllTools();
                     const enabledBrowserTools = browserTools.filter(tool => tool.enabled !== false);
                     if (enabledBrowserTools && Array.isArray(enabledBrowserTools)) {
@@ -4947,7 +4877,7 @@ function chatApp() {
                 }
                 
                 // The website's own lookups join the MCP tools. The desktop app has tools of its own.
-                if (canUseAgent && !this.isDesktopApp && window.mcpBrowserClient && !window.desktop?.isElectron) {
+                if (canUseAgent && !this.isDesktopApp && window.mcpBrowserClient) {
                     toolSchemas = [...toolSchemas, ...WEB_TOOLS.filter(web => !toolSchemas.some(tool => tool.name === web.name))];
                 }
 

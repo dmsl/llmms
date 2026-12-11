@@ -250,8 +250,7 @@ export function chatExtras(makeId) {
         voiceActive: false,
         recognition: null,
         canSpeak: 'speechSynthesis' in window,
-        // The desktop app has the API but no speech service behind it.
-        canListen: ('SpeechRecognition' in window || 'webkitSpeechRecognition' in window) && !window.desktop?.isElectron,
+        canListen: ('SpeechRecognition' in window || 'webkitSpeechRecognition' in window),
         voiceError: '',
 
         stopReadAloud() {

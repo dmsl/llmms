@@ -7,9 +7,8 @@
 
 const MERMAID_URL = new URL('../vendor/mermaid/mermaid.min.js', import.meta.url).href;
 
-// The desktop app loads from file:// with web security off, where this isolation
-// does not hold, so it offers no previews.
-const PREVIEWS_SUPPORTED = location.protocol !== 'file:' && !window.desktop?.isElectron;
+// A page opened from a file does not get this isolation, so it offers no previews.
+const PREVIEWS_SUPPORTED = location.protocol !== 'file:';
 
 export function previewKind(language) {
     if (!PREVIEWS_SUPPORTED) return null;
