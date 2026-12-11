@@ -9,17 +9,22 @@ use std::{
 
 use anyhow::{Context, Result, anyhow, bail};
 use skippy_runtime::{
-    ActivationFrame, ChatTemplateMessage, RuntimeConfig, RuntimeLoadMode, SamplingConfig, StageModel, StageSession,
+    ActivationFrame, ChatReasoningFormat, ChatTemplateJsonOptions, ChatTemplateMessage, MediaInput, RuntimeConfig,
+    RuntimeLoadMode, SamplingConfig, StageModel, StageSession,
     plan_gguf_stage_runtime_plan_for_range,
 };
 use tokio::sync::oneshot;
 
-use crate::wire::{GUESSES, Held, Message, ModelInfo, Sampling};
+use crate::wire::{Abilities, GUESSES, Held, Message, ModelInfo, Sampling};
 
+/// The smallest context a part is loaded with, and the one older nodes have. Newer nodes
+/// use as much of the model's own context as their memory allows.
 pub const CTX: u32 = 1024;
-/// Most tokens in one computation. The engine aborts the whole process above its own
-/// batch size, so what other peers send is checked against this first.
+/// Tokens of text sent in one computation.
 pub const CHUNK: usize = 128;
+/// The engine's batch size. It aborts the whole process above it, so what other peers send
+/// is checked against this first. Pictures arrive in pieces of up to this many tokens.
+pub const BATCH: usize = 512;
 /// A part serves one request at a time. Interleaving several in one context changed their
 /// later words (seen in test_node.py), so the others wait their turn.
 const LANES: u32 = 1;
@@ -48,6 +53,8 @@ pub struct ModelFile {
     /// Size in bytes and the checksums of its pieces, for passing it on.
     pub size: u64,
     pub pieces: Arc<Vec<String>>,
+    /// The same for the picture reader, if there is one.
+    pub projector: Option<Arc<crate::share::Digests>>,
 }
 
 /// One model file, with its notes if it has them. Named by file name.
@@ -65,7 +72,15 @@ pub fn read_model(path: &Path) -> Result<(String, ModelFile)> {
     info.catalog_id = notes["catalog_id"].as_str().map(String::from);
     let shared = notes["shared"].as_bool().unwrap_or(true);
     let (size, pieces) = (digests.size, Arc::new(digests.pieces));
-    Ok((name, ModelFile { path, given, info, vocab, shared, size, pieces }))
+    if let Ok(reader) = std::fs::metadata(projector(&given))
+        && let Some(abilities) = info.abilities.as_mut()
+    {
+        abilities.vision = true;
+        info.megabytes += reader.len().div_ceil(1 << 20);
+    }
+    let reader = Some(projector(&given)).filter(|p| p.exists());
+    let projector = reader.map(|p| crate::share::digests(&p)).transpose()?.map(Arc::new);
+    Ok((name, ModelFile { path, given, info, vocab, shared, size, pieces, projector }))
 }
 
 /// Every *.gguf in the folder.
@@ -86,12 +101,13 @@ pub fn scan(folder: &Path) -> Result<HashMap<String, ModelFile>> {
 }
 
 fn describe(path: &Path) -> Result<(ModelInfo, u32)> {
-    let header = header(path)?;
+    let (header, template) = header(path)?;
     let field = |suffix: &str| header.iter().find(|(k, _)| k.ends_with(suffix)).map(|(_, v)| *v);
     let layers = field(".block_count").context("no block_count")?;
     let vocab = field("tokenizer.ggml.tokens").context("no vocabulary")?;
     let megabytes = std::fs::metadata(path)?.len().div_ceil(1 << 20);
     // KV cache of one layer for CTX tokens, keys and values in 16 bits.
+    let native = field(".context_length").unwrap_or(CTX).max(1);
     let heads = field(".attention.head_count").unwrap_or(1).max(1);
     let kv_heads = field(".attention.head_count_kv").unwrap_or(heads);
     let width = field(".embedding_length").unwrap_or(0) / heads;
@@ -100,12 +116,42 @@ fn describe(path: &Path) -> Result<(ModelInfo, u32)> {
     Ok((ModelInfo {
         revision: String::new(), sha256: String::new(), source: None, layers, megabytes, kv_kb,
         prompt_s: rough / 8.0, token_s: rough, calibrated: false,
-        catalog_id: None, whole: false }, vocab))
+        catalog_id: None, whole: false,
+        // What the chat template knows about, the model can be asked for.
+        abilities: Some(Abilities {
+            tools: template.contains("tools"),
+            thinking: template.contains("enable_thinking") || template.contains("<think>"),
+            vision: false,
+            context: native,
+        }),
+        native_context: native }, vocab))
+}
+
+/// The contexts worth trying for a model, largest first.
+pub fn levels(full: u32) -> Vec<u32> {
+    let mut found = vec![full];
+    while found[found.len() - 1] / 2 > CTX {
+        found.push(found[found.len() - 1] / 2);
+    }
+    if full > CTX {
+        found.push(CTX);
+    }
+    found
+}
+
+/// The model's sizes with a context of this many tokens.
+pub fn at(info: &ModelInfo, context: u32) -> ModelInfo {
+    ModelInfo { kv_kb: (info.kv_kb * u64::from(context)).div_ceil(u64::from(CTX)), ..info.clone() }
+}
+
+/// Where a model's picture reader is kept: next to the model file.
+pub fn projector(path: &Path) -> PathBuf {
+    path.with_extension("mmproj")
 }
 
 /// The 32-bit integer fields of the GGUF header, up to the end of the metadata, and the
 /// length of each list.
-fn header(path: &Path) -> Result<Vec<(String, u32)>> {
+fn header(path: &Path) -> Result<(Vec<(String, u32)>, String)> {
     use std::io::Read;
     let mut file = std::io::BufReader::new(std::fs::File::open(path)?);
     fn bytes<const N: usize>(f: &mut impl Read) -> Result<[u8; N]> {
@@ -150,10 +196,13 @@ fn header(path: &Path) -> Result<Vec<(String, u32)>> {
     bytes::<4>(&mut file)?; // version
     number(&mut file)?; // tensor count
     let mut found = Vec::new();
+    let mut template = String::new();
     for _ in 0..number(&mut file)? {
         let key = text(&mut file)?;
         let kind = u32::from_le_bytes(bytes::<4>(&mut file)?);
-        if kind == 9 {
+        if kind == 8 && key.starts_with("tokenizer.chat_template") {
+            template.push_str(&text(&mut file)?);
+        } else if kind == 9 {
             let inner = u32::from_le_bytes(bytes::<4>(&mut file)?);
             let count = number(&mut file)?;
             for _ in 0..count {
@@ -164,7 +213,7 @@ fn header(path: &Path) -> Result<Vec<(String, u32)>> {
             found.push((key, v));
         }
     }
-    Ok(found)
+    Ok((found, template))
 }
 
 /// What one computation is asked to do.
@@ -177,12 +226,40 @@ pub struct Job {
     pub step: bool,
     pub verify: bool,
     pub sampling: Option<Sampling>,
+    /// Where each token of a picture sits (empty for text).
+    pub positions: Vec<i32>,
+    /// With the last piece of a picture: where the next token goes.
+    pub then: Option<u64>,
+    /// The start of a prompt with pictures: its text, with a marker for each, and the files.
+    pub media: Option<(String, Vec<Vec<u8>>)>,
+}
+
+/// A prompt made by the model's chat template.
+pub struct Prompted {
+    /// The part up to the last picture, to be read with the pictures.
+    pub media: Option<String>,
+    /// The tokens after it (all of them without pictures).
+    pub tokens: Vec<i32>,
+    /// What is needed to read the answer: reasoning and tool calls.
+    pub metadata: String,
+}
+
+/// One piece of a picture prompt, on its way to the next layers.
+pub struct Piece {
+    pub tokens: usize,
+    pub positions: Vec<i32>,
+    pub frame: ActivationFrame,
 }
 
 enum Work {
     Run { job: Job, reply: oneshot::Sender<Result<Output>> },
     /// Chat template plus tokenizer.
     Prompt { messages: Vec<Message>, reply: oneshot::Sender<Result<Vec<i32>>> },
+    /// The same for a conversation with tools, pictures or thinking.
+    Chat { messages: Vec<Message>, tools: Option<String>, think: Option<bool>,
+           reply: oneshot::Sender<Result<Prompted>> },
+    /// Read the written words as an answer: text, reasoning and tool calls, as JSON.
+    Parse { tokens: Vec<i32>, metadata: Arc<String>, partial: bool, reply: oneshot::Sender<Result<String>> },
     IsEnd { token: i32, reply: oneshot::Sender<Result<bool>> },
     Text { tokens: Vec<i32>, reply: oneshot::Sender<Result<String>> },
     End { session: u64 },
@@ -192,12 +269,19 @@ pub struct Output {
     pub tokens: Vec<i32>,
     pub frame: Option<ActivationFrame>,
     pub micros: u64,
+    /// For a picture prompt: the tokens it took, and its pieces if layers follow.
+    pub count: usize,
+    pub pieces: Vec<Piece>,
+    /// For a picture prompt: where the next token goes.
+    pub position: Option<u64>,
 }
 
 /// What a part's thread tells the others without being asked.
 pub struct State {
     pub busy: AtomicBool,
     pub used: Mutex<Instant>,
+    /// Tokens the part can hold.
+    pub context: u32,
 }
 
 /// Handle to one loaded part. Dropping the last handle unloads it.
@@ -216,6 +300,15 @@ impl Part {
     pub async fn prompt(&self, messages: Vec<Message>) -> Result<Vec<i32>> {
         self.ask(|reply| Work::Prompt { messages, reply }).await
     }
+    pub async fn chat(&self, messages: Vec<Message>, tools: Option<String>, think: Option<bool>) -> Result<Prompted> {
+        self.ask(|reply| Work::Chat { messages, tools, think, reply }).await
+    }
+    pub async fn parse(&self, tokens: Vec<i32>, metadata: Arc<String>, partial: bool) -> Result<String> {
+        self.ask(|reply| Work::Parse { tokens, metadata, partial, reply }).await
+    }
+    pub fn context(&self) -> u32 {
+        self.1.context
+    }
     pub async fn is_end(&self, token: i32) -> Result<bool> {
         self.ask(|reply| Work::IsEnd { token, reply }).await
     }
@@ -227,12 +320,19 @@ impl Part {
     }
 }
 
-fn open(file: &ModelFile, start: u32, end: u32, threads: u32) -> Result<StageModel> {
+fn open(file: &ModelFile, start: u32, end: u32, threads: u32, context: u32) -> Result<StageModel> {
     let mut config = RuntimeConfig::default();
     config.layer_start = start;
     config.layer_end = end;
     config.stage_index = u32::from(start > 0) + u32::from(end == file.info.layers && start > 0);
-    config.ctx_size = CTX;
+    config.ctx_size = context;
+    config.n_batch = Some(BATCH as u32);
+    config.n_ubatch = Some(BATCH as u32);
+    // Only the first layers read pictures.
+    let reader = projector(&file.given);
+    if start == 0 && reader.exists() {
+        config.projector_path = Some(reader.to_string_lossy().into_owned());
+    }
     config.lane_count = LANES;
     config.n_threads = Some(threads);
     config.n_threads_batch = Some(threads);
@@ -240,7 +340,7 @@ fn open(file: &ModelFile, start: u32, end: u32, threads: u32) -> Result<StageMod
     if (start, end) != (0, file.info.layers) {
         config.load_mode = RuntimeLoadMode::RuntimeSlice;
         // Planned alone, so parts loaded at different times on different peers can be joined.
-        plan_gguf_stage_runtime_plan_for_range(&file.path, (start, end), CTX, LANES)?.apply_to(&mut config);
+        plan_gguf_stage_runtime_plan_for_range(&file.path, (start, end), context, LANES)?.apply_to(&mut config);
     }
     StageModel::open(&file.path, &config)
 }
@@ -307,6 +407,14 @@ fn serve(model: StageModel, last: bool, work: mpsc::Receiver<Work>, state: Arc<S
                     .and_then(|prompt| model.tokenize(&prompt, true));
                 let _ = reply.send(result);
             }
+            Ok(Work::Chat { messages, tools, think, reply }) => {
+                let _ = reply.send(prompted(&model, messages, tools, think));
+            }
+            Ok(Work::Parse { tokens, metadata, partial, reply }) => {
+                let known = tokens.iter().all(|t| u32::try_from(*t).is_ok_and(|t| t < reference.vocab));
+                let result = if known { model.detokenize(&tokens) } else { Err(anyhow!("unknown token")) };
+                let _ = reply.send(result.and_then(|text| model.parse_chat_response_json(&text, &metadata, partial)));
+            }
             Ok(Work::IsEnd { token, reply }) => {
                 let known = u32::try_from(token).is_ok_and(|t| t < reference.vocab);
                 let _ = reply.send(if known { model.token_is_eog(token) } else { Err(anyhow!("unknown token {token}")) });
@@ -328,7 +436,7 @@ fn serve(model: StageModel, last: bool, work: mpsc::Receiver<Work>, state: Arc<S
             let q = line.remove(i).expect("queued");
             let result = match q.job.tokens.iter().find(|t| u32::try_from(**t).is_err() || **t as u32 >= reference.vocab) {
                 Some(bad) => Err(anyhow!("there is no token {bad}")),
-                None => compute(&model, &mut current, last, &q.job),
+                None => compute(&model, &mut current, last, state.context, &q.job),
             };
             *state.used.lock().expect("used") = Instant::now();
             let _ = q.reply.send(result);
@@ -341,6 +449,41 @@ fn serve(model: StageModel, last: bool, work: mpsc::Receiver<Work>, state: Arc<S
     }
 }
 
+/// The conversation in the form the chat template takes (that of the OpenAI API).
+fn conversation(messages: Vec<Message>, marker: &str) -> Result<String> {
+    let turns = messages.into_iter().map(|m| {
+        let mut turn = serde_json::json!({"role": m.role, "content": marker.repeat(m.images.len()) + &m.content});
+        if let Some(calls) = m.tool_calls {
+            turn["tool_calls"] = serde_json::from_str(&calls).context("tool calls that are not JSON")?;
+        }
+        if let Some(id) = m.tool_call_id {
+            turn["tool_call_id"] = id.into();
+        }
+        if let Some(name) = m.name {
+            turn["name"] = name.into();
+        }
+        Ok(turn)
+    }).collect::<Result<Vec<_>>>()?;
+    Ok(serde_json::Value::from(turns).to_string())
+}
+
+fn prompted(model: &StageModel, messages: Vec<Message>, tools: Option<String>, think: Option<bool>) -> Result<Prompted> {
+    let pictures = messages.iter().any(|m| !m.images.is_empty());
+    let marker = model.media_marker();
+    let options = ChatTemplateJsonOptions {
+        tools_json: tools, enable_thinking: think,
+        reasoning_format: Some(ChatReasoningFormat::Deepseek), ..Default::default()
+    };
+    let made = model.apply_chat_template_json(&conversation(messages, if pictures { &marker } else { "" })?, options)?;
+    let (media, tokens) = if pictures {
+        let after = made.prompt.rfind(&marker).context("this model's chat template cannot take pictures")? + marker.len();
+        (Some(made.prompt[..after].to_string()), model.tokenize(&made.prompt[after..], false)?)
+    } else {
+        (None, model.tokenize(&made.prompt, true)?)
+    };
+    Ok(Prompted { media, tokens, metadata: made.metadata_json })
+}
+
 fn sampling(s: Option<Sampling>) -> Option<SamplingConfig> {
     s.map(|s| SamplingConfig {
         enabled: true, temperature: s.temperature, top_p: s.top_p, top_k: s.top_k,
@@ -348,9 +491,12 @@ fn sampling(s: Option<Sampling>) -> Option<SamplingConfig> {
     })
 }
 
-fn compute(model: &StageModel, current: &mut Option<Current>, last: bool, q: &Job) -> Result<Output> {
-    let most = match (q.step, q.verify) { (_, true) => 1 + GUESSES, (true, false) => 1, (false, false) => CHUNK };
-    if q.tokens.is_empty() || q.tokens.len() > most || (q.verify && (!q.step || q.sampling.is_some())) {
+fn compute(model: &StageModel, current: &mut Option<Current>, last: bool, context: u32, q: &Job) -> Result<Output> {
+    let most = match (q.step, q.verify) { (_, true) => 1 + GUESSES, (true, false) => 1, (false, false) => BATCH };
+    if !q.positions.is_empty() && (q.step || (q.positions.len() != q.tokens.len() && q.positions.len() != 4 * q.tokens.len())) {
+        bail!("{} positions for {} tokens", q.positions.len(), q.tokens.len());
+    }
+    if q.media.is_none() && (q.tokens.is_empty() || q.tokens.len() > most) || (q.verify && (!q.step || q.sampling.is_some())) {
         bail!("{} tokens in one {}", q.tokens.len(), if q.step { "step" } else { "piece" });
     }
     if q.input.as_ref().is_some_and(|f| f.desc.token_count as usize != q.tokens.len()) {
@@ -371,8 +517,8 @@ fn compute(model: &StageModel, current: &mut Option<Current>, last: bool, q: &Jo
     if so_far != q.past {
         bail!("this part holds {so_far} earlier tokens of the request, not {}: its memory was lost", q.past);
     }
-    if so_far + q.tokens.len() > CTX as usize {
-        bail!("the session is longer than {CTX} tokens");
+    if so_far + q.tokens.len() > context as usize {
+        bail!("too long: the session is longer than {context} tokens");
     }
     if current.is_none() {
         *current = Some(Current { session: q.session, stage: model.create_session()?, used: Instant::now(),
@@ -383,7 +529,31 @@ fn compute(model: &StageModel, current: &mut Option<Current>, last: bool, q: &Jo
     let started = Instant::now();
     let input = q.input.as_ref();
     let choose = sampling(q.sampling);
-    let (tokens, frame) = if q.verify {
+    let (mut count, mut pieces, mut position) = (q.tokens.len(), Vec::new(), None);
+    let (tokens, frame) = if let Some((text, files)) = &q.media {
+        let files: Vec<MediaInput> = files.iter().map(|bytes| MediaInput { bytes: bytes.clone() }).collect();
+        if last {
+            count = model.prefill_media(&mut now.stage, text, &files, None)?.token_count;
+        } else {
+            let read = model.prefill_media_frame(&mut now.stage, text, &files)?;
+            count = read.token_count;
+            // Only these models send positions; for others it is the number of tokens.
+            position = (!read.positions.is_empty()).then_some(read.position);
+            pieces = read.chunks.into_iter()
+                .map(|c| Piece { tokens: c.token_count, positions: c.positions, frame: c.output })
+                .collect();
+        }
+        (Vec::new(), None)
+    } else if !q.positions.is_empty() {
+        let frame = now.stage.prefill_chunk_frame_with_positions(&q.tokens, &q.positions, input, 0)?;
+        if let Some(next) = q.then {
+            if next > u64::from(context) {
+                bail!("no such position {next}");
+            }
+            now.stage.set_position(next)?;
+        }
+        (Vec::new(), (!last).then_some(frame))
+    } else if q.verify {
         let (tokens, _, frame) = now.stage.verify_tokens_frame(&q.tokens, input, 0)?;
         now.window = Some((now.held, q.tokens.len()));
         if last { (tokens, None) } else { (Vec::new(), Some(frame)) }
@@ -399,20 +569,30 @@ fn compute(model: &StageModel, current: &mut Option<Current>, last: bool, q: &Jo
         std::thread::sleep(std::time::Duration::from_millis(ms));
     }
     let micros = started.elapsed().as_micros() as u64;
-    now.held += q.tokens.len();
+    now.held += count;
     // Checking a window costs differently from single words: not used to learn the speed.
     if !q.verify {
         now.micros += micros;
-        if q.step { now.steps += 1 } else { now.prompt_tokens += q.tokens.len() }
+        if q.step { now.steps += 1 } else { now.prompt_tokens += count }
     }
-    Ok(Output { tokens, frame, micros })
+    Ok(Output { tokens, frame, micros, count, pieces, position })
 }
 
 type Key = (String, u32, u32);
 
 enum Slot {
-    Loading,
+    /// Being loaded, with this context.
+    Loading(u32),
     Ready(Part),
+}
+
+impl Slot {
+    fn context(&self) -> u32 {
+        match self {
+            Slot::Loading(context) => *context,
+            Slot::Ready(part) => part.context(),
+        }
+    }
 }
 
 /// Memory one part needs: its share of the weights plus its KV cache.
@@ -435,8 +615,8 @@ impl Store {
         Arc::new(Store { models: RwLock::new(models), memory_mb, speed: Speed::default(), threads, slots: Mutex::default() })
     }
 
-    fn size(&self, key: &Key) -> u64 {
-        self.models.read().expect("models").get(&key.0).map_or(0, |m| part_mb(&m.info, key.2 - key.1))
+    fn size(&self, key: &Key, context: u32) -> u64 {
+        self.models.read().expect("models").get(&key.0).map_or(0, |m| part_mb(&at(&m.info, context), key.2 - key.1))
     }
 
     /// The name of our own file for a model: as given, or of the version "rev:<revision>"
@@ -472,7 +652,7 @@ impl Store {
         let mut slots = self.slots.lock().expect("slots");
         let in_use = slots.iter().any(|(key, slot)| key.0 == name && match slot {
             Slot::Ready(p) => p.1.busy.load(Ordering::Relaxed),
-            Slot::Loading => true,
+            Slot::Loading(_) => true,
         });
         if in_use {
             bail!("{name} is in use right now: try again in a moment");
@@ -484,7 +664,8 @@ impl Store {
 
     /// Loads a part. A part already held or loading is never loaded a second time.
     /// If memory is short, the least recently used idle parts go first, except those in `keep`.
-    pub async fn load(&self, model: &str, start: u32, end: u32, keep: &[Key]) -> Result<String> {
+    /// `context`: tokens it must hold (0: as many as fit in the memory given).
+    pub async fn load(&self, model: &str, start: u32, end: u32, keep: &[Key], context: u32) -> Result<String> {
         let model = &self.local(model);
         let keep: Vec<Key> = keep.iter().map(|(m, a, b)| (self.local(m), *a, *b)).collect();
         let keep = keep.as_slice();
@@ -494,15 +675,26 @@ impl Store {
             bail!("bad layer range {start}..{end}: {model} has {layers} layers");
         }
         let key = (model.to_string(), start, end);
+        let native = file.info.native_context.max(1);
+        let context = match context {
+            0 => levels(native).into_iter()
+                .find(|&c| part_mb(&at(&file.info, c), end - start) <= self.memory_mb)
+                .unwrap_or(CTX.min(native)),
+            asked => asked.min(native),
+        };
         {
             let mut slots = self.slots.lock().expect("slots");
             match slots.get(&key) {
-                Some(Slot::Ready(_)) => return Ok("already held".into()),
-                Some(Slot::Loading) => return Ok("already loading".into()),
+                Some(slot) if slot.context() >= context => {
+                    return Ok(match slot { Slot::Ready(_) => "already held", _ => "already loading" }.into());
+                }
+                // Held with too small a context: loaded again once it is idle.
+                Some(Slot::Ready(p)) if !p.1.busy.load(Ordering::Relaxed) => { slots.remove(&key); }
+                Some(_) => return Ok("already loading".into()),
                 None => {}
             }
-            let mut used: u64 = slots.keys().map(|k| self.size(k)).sum();
-            let need = self.size(&key);
+            let mut used: u64 = slots.iter().map(|(k, s)| self.size(k, s.context())).sum();
+            let need = self.size(&key, context);
             let mut idle: Vec<(Instant, Key)> = slots.iter()
                 .filter_map(|(k, s)| match s {
                     Slot::Ready(p) if !p.1.busy.load(Ordering::Relaxed) && !keep.contains(k) => {
@@ -511,7 +703,7 @@ impl Store {
                     _ => None,
                 })
                 .collect();
-            let freeable: u64 = idle.iter().map(|(_, k)| self.size(k)).sum();
+            let freeable: u64 = idle.iter().map(|(_, k)| self.size(k, slots[k].context())).sum();
             if used - freeable + need > self.memory_mb {
                 bail!("not enough memory: needs {need} MB, {} MB can be free",
                       (self.memory_mb + freeable).saturating_sub(used));
@@ -520,17 +712,17 @@ impl Store {
             let mut oldest = idle.into_iter();
             while used + need > self.memory_mb {
                 let (_, victim) = oldest.next().context("nothing left to unload")?;
-                used -= self.size(&victim);
+                used -= self.size(&victim, slots[&victim].context());
                 slots.remove(&victim);
             }
-            slots.insert(key.clone(), Slot::Loading);
+            slots.insert(key.clone(), Slot::Loading(context));
         }
         let (work_tx, work_rx) = mpsc::channel();
         let (ready_tx, ready_rx) = oneshot::channel();
-        let state = Arc::new(State { busy: AtomicBool::new(false), used: Mutex::new(Instant::now()) });
+        let state = Arc::new(State { busy: AtomicBool::new(false), used: Mutex::new(Instant::now()), context });
         let (threads, speed, theirs) = (self.threads, self.speed.clone(), state.clone());
         let reference = Reference { vocab: file.vocab, layers: end - start, prompt_s: file.info.prompt_s, token_s: file.info.token_s };
-        std::thread::spawn(move || match open(&file, start, end, threads) {
+        std::thread::spawn(move || match open(&file, start, end, threads, context) {
             Ok(model) => {
                 let _ = ready_tx.send(Ok(()));
                 serve(model, end == layers, work_rx, theirs, reference, speed);
@@ -558,7 +750,7 @@ impl Store {
         let mut slots = self.slots.lock().expect("slots");
         match slots.get(&key) {
             Some(Slot::Ready(_)) => { slots.remove(&key); Ok("unloaded".into()) }
-            Some(Slot::Loading) => bail!("still loading"),
+            Some(Slot::Loading(_)) => bail!("still loading"),
             None => bail!("not held"),
         }
     }
@@ -567,7 +759,7 @@ impl Store {
         let model = &self.local(model);
         match self.slots.lock().expect("slots").get(&(model.to_string(), start, end)) {
             Some(Slot::Ready(part)) => Ok(part.clone()),
-            Some(Slot::Loading) => bail!("layers {start}..{end} of {model} are still loading"),
+            Some(Slot::Loading(_)) => bail!("layers {start}..{end} of {model} are still loading"),
             None => bail!("layers {start}..{end} of {model} are not loaded here"),
         }
     }
@@ -576,8 +768,8 @@ impl Store {
         let slots = self.slots.lock().expect("slots");
         let mut held: Vec<Held> = slots.iter().map(|(key, slot)| {
             let busy = matches!(slot, Slot::Ready(p) if p.1.busy.load(Ordering::Relaxed));
-            Held { model: key.0.clone(), start: key.1, end: key.2, megabytes: self.size(key),
-                   ready: matches!(slot, Slot::Ready(_)), busy }
+            Held { model: key.0.clone(), start: key.1, end: key.2, megabytes: self.size(key, slot.context()),
+                   ready: matches!(slot, Slot::Ready(_)), busy, context: slot.context() }
         }).collect();
         held.sort_by(|a, b| (&a.model, a.start).cmp(&(&b.model, b.start)));
         held
@@ -588,7 +780,7 @@ impl Store {
 pub fn calibrate_file(name: &str, path: &Path, threads: u32) -> Result<()> {
     let (_, file) = read_model(path)?;
     let layers = file.info.layers;
-    let model = open(&file, 0, layers, threads)?;
+    let model = open(&file, 0, layers, threads, CTX)?;
     let question = "The harbour was quiet and the sailors waited for the morning tide. ".repeat(8)
         + "Write a long story.";
     let tokens = model.tokenize(&model.apply_chat_template(&[ChatTemplateMessage::new("user", question)], true)?, true)?;

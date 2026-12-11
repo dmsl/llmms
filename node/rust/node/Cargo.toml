@@ -20,6 +20,7 @@ libloading = "0.8"
 libm = "0.2"
 axum = "0.8"
 anyhow = "1"
+base64 = "0.22"
 ureq = "3"
 libc = "0.2"
 

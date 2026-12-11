@@ -12,7 +12,7 @@ SHA = hashlib.sha256(DATA).hexdigest()
 JUNK = b'GGUF' + bytes(3 << 20)                  # looks like a model, is none
 REPOS = ('good/SmolLM2-135M-Instruct-GGUF', 'broken/SmolLM2-135M-Instruct-GGUF', 'damaged/SmolLM2-135M-Instruct-GGUF',
          'slow/SmolLM2-135M-Instruct-GGUF', 'huge/SmolLM2-135M-Instruct-GGUF', 'junk/Nonsense-GGUF',
-         'gated/Secret-GGUF', 'tuned/Pirate-Talker-GGUF')
+         'gated/Secret-GGUF', 'tuned/Pirate-Talker-GGUF', 'seeing/SmolLM2-135M-Instruct-GGUF')
 ranges = []                                      # (repository, first byte asked for)
 asked_about = []                                 # repositories whose file list was read
 # The test models, listed (not served) under the repositories they really come from.
@@ -59,9 +59,11 @@ class Hub(BaseHTTPRequestHandler):
             size = 10 ** 15 if owner == 'huge' else len(data)
             files = [{'rfilename': name, 'size': size, 'lfs': {'sha256': hashlib.sha256(data).hexdigest()}}]
             # names that must never be offered
-            for bad in ('../escape.gguf', 'sub/dir.gguf', '.hidden.gguf', 'mmproj-x.gguf', 'x-00001-of-00002.gguf', 'a b.gguf'):
+            for bad in ('../escape.gguf', 'sub/dir.gguf', '.hidden.gguf', 'x-00001-of-00002.gguf', 'a b.gguf'):
                 files.append({'rfilename': bad, 'size': 10, 'lfs': {'sha256': '0' * 64}})
             files.append({'rfilename': 'no-checksum.gguf', 'size': 10})
+            if owner == 'seeing':             # a model that reads pictures has a second file
+                files.append({'rfilename': 'mmproj-seeing.gguf', 'size': size, 'lfs': {'sha256': SHA}})
             base = 'HuggingFaceTB/SmolLM2-135M-Instruct'
             tags = ['gguf', 'license:apache-2.0', f'base_model:{base}', f'base_model:quantized:{base}']
             if owner == 'tuned':

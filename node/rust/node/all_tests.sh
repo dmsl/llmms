@@ -5,7 +5,7 @@ D=/data/ade3-cache/llmms-node
 L=$D/vendor/runtime/meshllm-native-runtime-linux-x86_64-cpu/lib
 export LLMMS_ENGINE=$L LD_LIBRARY_PATH=$L:$D/vendor/syslib/usr/lib/x86_64-linux-gnu
 total_ok=0; total_fail=0
-for t in test_node test_lookup test_modeldb test_select_parity test_abuse test_api test_features test_public test_models test_share test_trust test_privacy test_delay test_zoo test_e2e test_churn sim; do
+for t in test_node test_lookup test_modeldb test_select_parity test_abuse test_api test_chat test_features test_public test_models test_share test_trust test_privacy test_delay test_zoo test_e2e test_churn sim; do
     echo "######## $t"
     python3 -B $t.py > $D/zoo-test/$t.log 2>&1
     code=$?

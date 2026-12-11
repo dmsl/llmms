@@ -170,6 +170,54 @@ try:
     line_b, line_c = b.wait('FETCH', 150), c.wait('FETCH', 150)
     check('a second downloader takes pieces from the first before it has finished',
           line_c.endswith('from 2 devices') and same(b_models) and same(c_models), (line_b, line_c))
+    stop_all()
+
+    print('--- Hugging Face and another device at once')
+    sys.path.insert(0, str(Path(__file__).parent))
+    sys.dont_write_bytecode = True
+    import fake_hub
+    os.environ['LLMMS_HUB'] = fake_hub.start()
+    wanted = '--fetch-both', f'good/SmolLM2-135M-Instruct-GGUF/{fake_hub.NAME}'
+    def holder():
+        f = folder('h')
+        (f / fake_hub.NAME).write_bytes(fake_hub.DATA)
+        return f
+    count = (len(fake_hub.DATA) + (4 << 20) - 1) // (4 << 20)
+    seed = Node('seed', folder('seed'))
+    Node('h', holder(), '--join', seed.address)
+    b_models = folder('b')
+    b = Node('b', b_models, '--join', seed.address, *wanted)
+    line = b.wait('FETCH', 150)
+    got = b_models / fake_hub.NAME
+    check('a download takes pieces from both', line.endswith('and 1 devices') and got.exists()
+          and got.read_bytes() == fake_hub.DATA, line)
+    from_hub = len([r for r in fake_hub.ranges if r[0].startswith('good/')])
+    check('some from Hugging Face, not all', 1 < from_hub < count, (from_hub, count))
+    check('nothing half-done is left', not list(b_models.glob('*.pieces*')), list(b_models.iterdir()))
+    stop_all()
+
+    seed = Node('seed', folder('seed'))
+    b_models = folder('b')
+    b = Node('b', b_models, '--join', seed.address, *wanted)
+    line = b.wait('FETCH', 150)
+    got = b_models / fake_hub.NAME
+    check('nobody else has it: from Hugging Face alone', line.endswith('and 0 devices') and got.exists()
+          and got.read_bytes() == fake_hub.DATA and not list(b_models.glob('*.pieces*')), line)
+    stop_all()
+
+    print('--- a model that reads pictures is copied with its second file')
+    seed = Node('seed', folder('seed'))
+    f = folder('a', model=True)
+    second = os.urandom(5 << 20)
+    (f / SOURCE.name).with_suffix('.mmproj').write_bytes(second)
+    Node('a', f, '--join', seed.address)
+    b_models = folder('b')
+    b = Node('b', b_models, '--join', seed.address, '--fetch', SHA)
+    line = b.wait('FETCH', 150)
+    copy = (b_models / SOURCE.name).with_suffix('.mmproj')
+    # The second file here is random bytes: the engine refuses it, after both have arrived.
+    check('both files arrive', 'projector' in line and same(b_models) and copy.exists()
+          and copy.read_bytes() == second, (line, list(b_models.iterdir())))
 finally:
     stop_all()
     shutil.rmtree(tmp, ignore_errors=True)

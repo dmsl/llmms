@@ -28,7 +28,7 @@ const LIMIT: u64 = 64 << 20;
 /// few hundred questions at once; a refused ping then hid a holder and a copy was loaded.
 const STREAMS: usize = 4096;
 /// Longest any request may take; each kind of request also has its own shorter limit.
-const TIMEOUT: Duration = Duration::from_secs(600);
+const TIMEOUT: Duration = Duration::from_secs(3600);
 
 type Codec = request_response::cbor::codec::Codec<Request, Reply>;
 
@@ -104,7 +104,7 @@ fn limit(request: &Request) -> Duration {
         Request::Run { .. } | Request::Chunk { .. } => 120,
         Request::Offer { .. } => 30,
         Request::Load { .. } => 180,
-        Request::Ask { .. } | Request::Generate { .. } => 600,
+        Request::Ask { .. } | Request::Generate { .. } => 3600,
     })
 }
 

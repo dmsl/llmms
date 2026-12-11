@@ -56,7 +56,7 @@ with Net([(900, S)], asker_args=API) as net:
         _, a, _, _ = post(body(q))
         _, b, _, _ = post(body(q, stream=True))
         check(f'characters of several bytes stream unbroken ({q[:30]})', a == b and '�' not in b, (a, b))
-    code, text, last, _ = post(body('word ' * 3000, stream=True))
+    code, text, last, _ = post(body('word ' * 9000, stream=True))
     check('an error before the first word is an ordinary error', code == 400, (code, text, last))
     code, text, _, _ = post(body('hi', n=0, stream=True))
     check('a stream with nothing to say still ends', code == 200 and text == '', (code, text))

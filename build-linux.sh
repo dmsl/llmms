@@ -10,6 +10,9 @@
 #   --engine URL      offer the models of Ollama or vLLM (default http://127.0.0.1:11434; "none")
 #   --memory-mb N     also serve model files from ./models, N MB of them (default 0)
 #   --trust-names     believe other devices' names for their Ollama/vLLM models
+#   --no-peer-tools   take tool calls only from devices named with --tool-peer. By default any
+#                     device's are taken, and a web visitor's browser runs them.
+#   --tool-peer ID    with --no-peer-tools: take them from this device (its peer ID); repeatable
 #   --apache          also add the Apache forwarding (shows the change and asks first)
 #   --build-only      no service
 # Installs what is missing (gcc, curl through apt; Rust through rustup). x86-64, Ubuntu 24.04 or
@@ -23,8 +26,9 @@ usage() { sed -n '2,/^set -e/p' "$0" | grep '^#' >&2; exit 2; }
 HOST=chatucy.cs.ucy.ac.cy PORT=4001 API=18090 ENGINE=http://127.0.0.1:11434 MEMORY=0 TRUST= APACHE= ONLY=
 while [ $# -gt 0 ]; do
     case "$1" in
-        --trust-names) TRUST=--trust-names; shift; continue ;;
+        --trust-names) TRUST="$TRUST --trust-names"; shift; continue ;;
         --apache) APACHE=1; shift; continue ;;
+        --no-peer-tools) TRUST="$TRUST --no-peer-tools"; shift; continue ;;
         --build-only) ONLY=1; shift; continue ;;
     esac
     [ $# -ge 2 ] || usage
@@ -35,6 +39,7 @@ while [ $# -gt 0 ]; do
         --api-port) API=$2 ;;
         --engine) ENGINE=$2 ;;
         --memory-mb) MEMORY=$2 ;;
+        --tool-peer) TRUST="$TRUST --tool-peer $2" ;;
         *) usage ;;
     esac
     shift 2

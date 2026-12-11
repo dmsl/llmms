@@ -56,6 +56,9 @@
         const share = el('input');
         share.type = 'checkbox';
         share.checked = true;
+        const peers = el('input');
+        peers.type = 'checkbox';
+        peers.checked = true;
         const unverified = new Set();
         const drawn = new Map();
         let tab = 'mine';
@@ -115,7 +118,7 @@
             }));
             fill(downloads, m.downloads, () => m.downloads.map(d => {
                 const running = d.state === 'downloading' || d.state === 'preparing';
-                const from = d.sha256 && d.devices ? ` from ${plural(d.devices, 'device')}` : '';
+                const from = d.devices ? ` from ${d.sha256 ? '' : 'Hugging Face and '}${plural(d.devices, 'device')}` : '';
                 const detail = d.state === 'downloading' ? `Downloading${from}: ${bytes(d.have)} of ${bytes(d.size)}`
                     : d.state === 'preparing' ? 'Checked. Trying it out…'
                     : d.state === 'stopped' ? `Paused: ${bytes(d.have)} of ${bytes(d.size || 0)}` : `Failed: ${plain(d.state)}`;
@@ -123,7 +126,7 @@
                     : running ? []
                     : [button('Continue', () => d.sha256
                         ? act('copy_model', { name: d.file.replace(/\.gguf$/, ''), sha256: d.sha256, megabytes: Math.round(d.size / 1048576), source: d.repo || null, trust: true, shared: share.checked })
-                        : act('download_model', { repo: d.repo, file: d.file, size: d.size, shared: share.checked })),
+                        : act('download_model', { repo: d.repo, file: d.file, size: d.size, shared: share.checked, peers: peers.checked })),
                        twice('Discard', () => act('discard_download', { file: d.file }))];
                 const item = card(d.file.replace(/\.gguf$/, ''), detail, ...controls);
                 const meter = el('div', 'meter'), bar = el('i');
@@ -157,7 +160,7 @@
                     const item = card(m.name, [size(m.megabytes), plural(m.devices, 'device'), m.known ? 'Auto can choose it' : 'pick it by name'].join(' · '), take);
                     if (warned && !m.here) item.append(el('small', 'warn', 'Could not be checked against Hugging Face. A bad model file can harm your computer: download it only if you trust the people in this network.'));
                     return item;
-                }) : [card('Nothing yet', 'No other device offers a model file. (Ollama models cannot be copied.)')]);
+                }) : [card('Nothing yet', 'No other device shares a model file right now.')]);
             } catch (error) { complain(error); }
         }
 
@@ -176,7 +179,7 @@
                         const detail = [bytes(f.size), f === usual ? 'the usual choice' : '', !f.fits_disk ? 'not enough disk space' : !f.fits_memory ? 'larger than your memory for models' : ''].filter(Boolean).join(' · ');
                         const take = button(f.here ? 'Downloaded' : 'Download', async () => {
                             take.disabled = true;
-                            await act('download_model', { repo, file: f.name, size: f.size, shared: share.checked });
+                            await act('download_model', { repo, file: f.name, size: f.size, shared: share.checked, peers: peers.checked });
                             dialog.scrollTop = 0;
                         });
                         take.disabled = f.here || found.gated || !f.fits_disk;
@@ -208,12 +211,15 @@
 
         const shareLabel = el('label');
         shareLabel.append(share, ' Share what I download with the network');
+        const peersLabel = el('label');
+        peersLabel.append(peers, ' Also fetch from devices of the network that have the same file');
+        for (const label of [peersLabel, shareLabel]) label.style.display = 'block';
         const panes = {
             mine: el('div'), find: el('div'), net: el('div')
         };
         panes.mine.append(el('small', '', 'Share: others may ask this model and copy its file.'), mine, engine, disk);
-        panes.find.append(search, shareLabel, el('small', '', 'Searching and downloading contacts huggingface.co, which sees your network address and what you fetch. Your chats are not sent there.'), results);
-        panes.net.append(remote);
+        panes.find.append(search, peersLabel, shareLabel, el('small', '', 'Searching and downloading contacts huggingface.co, which sees your network address and what you fetch. Your chats are not sent there.'), results);
+        panes.net.append(el('small', '', 'Model files other devices share. Models they run with Ollama or vLLM cannot be copied: pick those in the chat list.'), remote);
         const tabs = el('div', 'tabs line');
         const names = { mine: 'On this computer', find: 'Find and download', net: 'On the network' };
         const show = which => {

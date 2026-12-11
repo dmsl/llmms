@@ -83,7 +83,7 @@ with Net([(900, 'models'), (900, 'models')], asker_args=api) as net:
             ('no user message', 400, lambda: chat([{'role': 'system', 'content': 'hi'}], model=SMALL)),
             ('broken JSON', 400, lambda: http('/v1/chat/completions', raw=b'{"messages": [')),
             ('not sent as JSON', 400, lambda: http('/v1/chat/completions', raw=b'{}', headers={'Content-Type': 'text/plain'})),
-            ('a too long conversation', 400, lambda: chat('word ' * 3000, model=SMALL)),
+            ('a too long conversation', 400, lambda: chat('word ' * 9000, model=SMALL)),  # the model holds 8192 tokens
             ('an absurd word limit', 400, lambda: chat('hi', model=SMALL, max_tokens=10 ** 18)),
             ('an unknown model', 502, lambda: chat('hi', model='nothing')),
             ('a question no model qualifies for', 502, lambda: chat('Name three planets in our solar system.')),

@@ -9,9 +9,9 @@ use libp2p::PeerId;
 use tokio::sync::{mpsc, watch};
 
 use crate::{
-    engine::part_mb,
+    engine::{CTX, at, levels, part_mb},
     serve::Node,
-    wire::{Found, Held, Hop, Message, ModelInfo, Pong, Reply, Request, Sampling, Selection},
+    wire::{Abilities, NO_LIMIT, Found, Held, Hop, Message, ModelInfo, Pong, Reply, Request, Sampling, Selection},
 };
 
 /// Layers are cut at multiples of this, so that parts always fit together.
@@ -58,10 +58,73 @@ pub struct Question {
     pub size_preference: f64,
     pub sampling: Option<Sampling>,
     pub guess: usize,
+    /// Tools the model may call, as JSON.
+    pub tools: Option<String>,
+    pub think: Option<bool>,
 }
 
-/// Where new words go while an answer is written: (model, text).
-pub type Stream = mpsc::UnboundedSender<(String, String)>;
+/// What a question asks of a model besides text.
+#[derive(Clone, Copy, Default)]
+pub struct Need {
+    pub tools: bool,
+    pub vision: bool,
+    /// A rough count of the prompt's tokens.
+    pub tokens: usize,
+}
+
+/// Tokens a picture is assumed to take.
+const PICTURE: usize = 800;
+/// Old nodes cannot be told "no limit".
+const OLD_LIMIT: usize = 256;
+
+impl Need {
+    pub fn of(question: &Question) -> Need {
+        let messages = &question.messages;
+        let pictures: usize = messages.iter().map(|m| m.images.len()).sum();
+        let letters: usize = messages.iter().map(|m| m.content.len() + m.tool_calls.as_ref().map_or(0, String::len))
+            .sum::<usize>() + question.tools.as_ref().map_or(0, String::len);
+        Need {
+            tools: question.tools.is_some() || messages.iter().any(|m| m.tool_calls.is_some() || m.role == "tool"),
+            vision: pictures > 0,
+            tokens: letters / 4 + pictures * PICTURE,
+        }
+    }
+
+    /// Whether the model can take this kind of conversation at all.
+    pub fn can(&self, info: &ModelInfo, trusted: bool) -> bool {
+        self.joins(info, trusted) && (!self.vision || info.abilities.is_some_and(|a| a.vision))
+    }
+
+    /// Whether a holder may be part of a route for it. Only the first part reads pictures,
+    /// but the later ones must know where their tokens sit, which older nodes do not.
+    fn joins(&self, info: &ModelInfo, trusted: bool) -> bool {
+        let a = info.abilities.unwrap_or_default();
+        (!self.tools || (a.tools && trusted)) && (!self.vision || info.whole || info.native_context > 0)
+    }
+
+    /// Whether it also fits. An unknown size is not held against a model; a split model of an
+    /// older node has the small context of this engine.
+    fn fits(&self, info: &ModelInfo) -> bool {
+        let context = info.abilities.map_or(if info.whole { 0 } else { crate::engine::CTX }, |a| a.context);
+        context == 0 || self.tokens <= context as usize
+    }
+}
+
+/// A model some live peer offers.
+pub struct Listed {
+    pub name: String,
+    pub catalog_id: Option<String>,
+    pub abilities: Abilities,
+}
+
+/// What is told while an answer is made.
+pub enum Event {
+    /// Select's choice, before the first word.
+    Selected(Selection),
+    Words { model: String, text: String, reasoning: String },
+}
+
+pub type Stream = mpsc::UnboundedSender<Event>;
 
 /// The words received so far, so that another route can continue them.
 #[derive(Default)]
@@ -70,14 +133,16 @@ struct Written {
     revision: String,
     tokens: Vec<i32>,
     text: String,
+    reasoning: String,
 }
 
 impl Written {
-    fn add(&mut self, tokens: Vec<i32>, text: &str, to: Option<&Stream>) {
+    fn add(&mut self, tokens: Vec<i32>, text: &str, reasoning: &str, to: Option<&Stream>) {
         self.tokens.extend(tokens);
         self.text.push_str(text);
-        if let Some(to) = to.filter(|_| !text.is_empty()) {
-            let _ = to.send((self.model.clone(), text.to_string()));
+        self.reasoning.push_str(reasoning);
+        if let Some(to) = to.filter(|_| !text.is_empty() || !reasoning.is_empty()) {
+            let _ = to.send(Event::Words { model: self.model.clone(), text: text.into(), reasoning: reasoning.into() });
         }
     }
 }
@@ -88,6 +153,8 @@ pub struct Candidate {
     pub info: ModelInfo,
     /// Seconds a ping took: how far away the peer is, as seen by the asker.
     pub delay: f64,
+    /// Whether it may hold the first layers (for pictures: it can read them).
+    pub first: bool,
 }
 
 impl Candidate {
@@ -209,7 +276,7 @@ fn plan(model: &str, peers: &[Candidate], kept: u64, unused: u64, cut: &Cut) -> 
     let mut covered = vec![false; layers as usize];
     for (p, candidate) in peers.iter().enumerate() {
         for part in candidate.pong.held.iter().filter(|h| h.model == model && h.start < h.end && h.end <= layers) {
-            if unused & (1 << (p % 64)) == 0 {
+            if unused & (1 << (p % 64)) == 0 && (part.start > 0 || candidate.first) {
                 held.entry(part.start).or_default().push((p, part));
             }
             covered[part.start as usize..part.end as usize].fill(true);
@@ -238,7 +305,8 @@ fn plan(model: &str, peers: &[Candidate], kept: u64, unused: u64, cut: &Cut) -> 
                 for end in (position + 1..=layers).filter(|e| e % CUT == 0 || *e == layers) {
                     let copies = covered[position as usize..end as usize].iter().filter(|c| **c).count() as u32;
                     for (bit, &p) in room.iter().enumerate() {
-                        if loading & (1 << bit) == 0 && part_mb(info, end - position) <= room_of(p) {
+                        if loading & (1 << bit) == 0 && (position > 0 || peers[p].first)
+                            && part_mb(info, end - position) <= room_of(p) {
                             options.push(((copies, end - position, 0, time(p, position, end)), loading | (1 << bit),
                                           Step { peer: p, start: position, end, held: None }));
                         }
@@ -268,6 +336,73 @@ fn plan(model: &str, peers: &[Candidate], kept: u64, unused: u64, cut: &Cut) -> 
         .map(|(_, v)| v)
         .reduce(|a, b| if cheaper(&b.0, &a.0) { b } else { a })
         .cloned())
+}
+
+/// The context a peer's node can hold for its file.
+fn most(info: &ModelInfo) -> u32 {
+    match info.native_context {
+        0 => CTX,
+        n => n,
+    }
+}
+
+/// The candidates as they look when every part must hold `context` tokens: their memory use
+/// grows with it, and parts already loaded with less do not count.
+fn sized(model: &str, peers: &[Candidate], context: u32) -> Vec<Candidate> {
+    peers.iter().map(|c| {
+        let mut c = Candidate { id: c.id, pong: c.pong.clone(), info: at(&c.info, context), delay: c.delay, first: c.first };
+        if most(&c.info) < context {
+            // This node cannot take part at all.
+            c.pong.memory_mb = 0;
+            c.pong.held.clear();
+        }
+        for part in c.pong.held.iter_mut().filter(|h| h.model == model && h.context.max(CTX.min(context)) < context) {
+            part.model.clear();
+        }
+        c
+    }).collect()
+}
+
+/// The route and the context its parts get. Parts already loaded are used as long as they
+/// leave the conversation room to grow. Otherwise the model's own context is not cut short
+/// unless memory cannot hold it: first on one device, then split, each time largest first.
+pub fn fit(model: &str, peers: &[Candidate], tokens: usize, cut: &Cut) -> Result<(u32, Vec<Step>)> {
+    // Another engine decides for its own models.
+    if peers.first().is_none_or(|p| p.info.whole) {
+        return Ok((0, route_avoiding(model, peers, cut)?));
+    }
+    let full = peers.iter().map(|p| most(&p.info)).max().unwrap_or(CTX);
+    let all = levels(full);
+    let long_enough: Vec<u32> = all.iter().copied().filter(|&c| c as usize >= tokens).collect();
+    let try_at = |context: u32| route_avoiding(model, &sized(model, peers, context), cut).map(|steps| (context, steps));
+    let room = (2 * tokens).max(full.min(2048) as usize);
+    let mut loaded: Vec<u32> = peers.iter()
+        .flat_map(|p| p.pong.held.iter().filter(|h| h.model == model))
+        .map(|h| h.context.max(CTX).min(full))
+        .filter(|&c| c as usize >= room)
+        .collect();
+    loaded.sort_by(|a, b| b.cmp(a));
+    loaded.dedup();
+    let reused = loaded.into_iter().filter_map(|c| try_at(c).ok()).find(|(_, steps)| steps.iter().any(|s| s.held.is_some()));
+    if let Some(found) = reused {
+        return Ok(found);
+    }
+    // A useful context on one device beats the largest one spread over several.
+    let alone = long_enough.iter().filter(|&&c| c >= full.min(4096))
+        .filter_map(|&c| try_at(c).ok())
+        .find(|(_, steps)| steps.iter().all(|s| s.peer == steps[0].peer));
+    if let Some(found) = alone.or_else(|| long_enough.iter().find_map(|&c| try_at(c).ok())) {
+        return Ok(found);
+    }
+    // Too long for every route: the largest one there is says so.
+    let mut last = Err(anyhow!("no peers can serve {model}"));
+    for &context in &all {
+        last = try_at(context);
+        if last.is_ok() {
+            break;
+        }
+    }
+    last
 }
 
 pub fn key(model: &str) -> String {
@@ -310,7 +445,13 @@ impl Node {
     /// ModelDB name -> the file names it is offered under (the most widely held first), for
     /// the models that live peers offer; and for each file name the checksums that stand for
     /// that model. In the open network what strangers claim is checked first.
-    async fn offered(self: &Arc<Self>) -> Result<Offered> {
+    /// Whether this peer's tool calls are taken: ours, a private network's, or a node we
+    /// joined through. A stranger's could make the page run anything.
+    fn trusted_with_tools(&self, peer: PeerId) -> bool {
+        peer == self.net.me || !self.open || self.peer_tools || self.seeds.contains(&peer)
+    }
+
+    async fn offered(self: &Arc<Self>, need: Option<Need>) -> Result<Offered> {
         let mut providers = self.net.providers(CATALOG).await?;
         if !providers.contains(&self.net.me) {
             providers.push(self.net.me);
@@ -323,7 +464,10 @@ impl Node {
             let Ok(Reply::Pong(pong)) = reply else { continue };
             let trusted = !self.open || *id == self.net.me;
             let taken = self.trust_names;
-            claims.extend(pong.models.into_iter().filter(|(_, i)| i.catalog_id.is_some()).take(200)
+            let tools = self.trusted_with_tools(*id);
+            claims.extend(pong.models.into_iter()
+                .filter(|(_, i)| i.catalog_id.is_some() && need.is_none_or(|n| n.can(i, tools) && n.fits(i)))
+                .take(200)
                 .map(|(name, i)| (name, i.sha256, i.catalog_id, i.source, trusted || (taken && i.whole))));
         }
         let mut unproven: Vec<(String, String)> = claims.iter()
@@ -356,27 +500,60 @@ impl Node {
         Ok(Offered { models, checksums })
     }
 
-    /// (file name, ModelDB name or empty) of every model some live peer offers.
-    pub async fn offered_models(self: &Arc<Self>) -> Result<Vec<(String, String)>> {
-        let mut found: Vec<(String, String)> = self.offered().await?.models.into_iter()
-            .flat_map(|(c, names)| names.into_iter().map(move |n| (n, c.clone())))
+    /// Every model some live peer offers, with a ModelDB name or without.
+    pub async fn offered_models(self: &Arc<Self>) -> Result<Vec<Listed>> {
+        let named: HashMap<String, String> = self.offered(None).await?.models.into_iter()
+            .flat_map(|(id, names)| names.into_iter().map(move |n| (n, id.clone())))
             .collect();
-        found.sort();
-        Ok(found)
+        let mut providers = self.net.providers(CATALOG).await?;
+        if !providers.contains(&self.net.me) {
+            providers.push(self.net.me);
+        }
+        let providers = some_of(providers, self.net.me);
+        let pings = providers.iter().map(|&id| self.call(id, None, Request::Ping));
+        let mut found: BTreeMap<String, Abilities> = BTreeMap::new();
+        for (id, reply) in providers.iter().zip(join_all(pings).await) {
+            let Ok(Reply::Pong(pong)) = reply else { continue };
+            let tools = self.trusted_with_tools(*id);
+            for (name, info) in pong.models.into_iter().take(200) {
+                let a = info.abilities.unwrap_or_default();
+                let all = found.entry(name).or_default();
+                all.tools |= a.tools && tools;
+                all.vision |= a.vision;
+                all.thinking |= a.thinking;
+                all.context = all.context.max(a.context);
+            }
+        }
+        Ok(found.into_iter()
+            .map(|(name, abilities)| Listed { catalog_id: named.get(&name).cloned(), name, abilities })
+            .collect())
     }
 
     /// LLMMS Select over the offered models: file names, best first.
-    async fn select(self: &Arc<Self>, question: &str, size_preference: f64)
+    async fn select(self: &Arc<Self>, question: &str, size_preference: f64, need: Need)
                     -> Result<(Selection, Vec<String>, Offered)> {
         let selector = self.selector.clone().ok_or_else(|| anyhow!("this node was started without --select"))?;
-        let Offered { models: offered, checksums } = self.offered().await?;
+        let Offered { models: offered, checksums } = self.offered(Some(need)).await?;
+        if offered.is_empty() && (need.tools || need.vision) {
+            bail!("no offered model that Select can judge can take this: it has {}{}and about {} tokens",
+                  if need.tools { "tools, " } else { "" }, if need.vision { "pictures, " } else { "" }, need.tokens);
+        }
         let names: Vec<String> = offered.keys().cloned().collect();
         let question = question.to_string();
         let working: Arc<_> = selector.clone();
         let started = Instant::now();
         let weights = tokio::task::spawn_blocking(move || working.weights(&question)).await??;
         let ranked = selector.table.rank(&weights, &names, size_preference.clamp(0.0, 1.0));
-        let order: Vec<String> = ranked.iter().map(|r| r.model.clone()).collect();
+        let mut ranked: Vec<(String, f64, f64, f64)> = ranked.into_iter()
+            .map(|r| (r.model, r.score, r.matched, r.coverage))
+            .collect();
+        // Benchmarks of text say nothing about who reads a picture or calls a tool: when
+        // they judge none of the able models, one of those is still better than no answer.
+        if ranked.is_empty() && (need.tools || need.vision) {
+            ranked = names.iter().map(|n| (n.clone(), 0.0, 0.0, 0.0)).collect();
+            ranked.sort_by(|a, b| a.0.cmp(&b.0));
+        }
+        let order: Vec<String> = ranked.iter().map(|r| r.0.clone()).collect();
         // The checksums that stand for each ModelDB name: those of all its offered files.
         let checksums: HashMap<String, HashSet<String>> = order.iter().map(|id| {
             let all = offered[id].iter().flat_map(|name| checksums.get(name).into_iter().flatten().cloned()).collect();
@@ -385,7 +562,9 @@ impl Node {
         let selection = Selection {
             needs: selector.needs(&weights),
             ranked: ranked.into_iter()
-                .flat_map(|r| offered[&r.model].iter().map(move |name| (name.clone(), r.score, r.matched, r.coverage)))
+                .flat_map(|(model, score, matched, coverage)| {
+                    offered[&model].iter().map(move |name| (name.clone(), score, matched, coverage))
+                })
                 .collect(),
             offered: offered.len(),
             seconds: started.elapsed().as_secs_f64(),
@@ -403,7 +582,7 @@ impl Node {
     ///
     /// With `only` (Select's choice) the peers are those with one of these checksums, whatever
     /// name they claim; `files` are the file names they were offered under.
-    async fn lookup(self: &Arc<Self>, model: &str, only: Option<&HashSet<String>>, files: &[String])
+    async fn lookup(self: &Arc<Self>, model: &str, only: Option<&HashSet<String>>, files: &[String], need: Need)
                     -> Result<(String, String, Vec<Candidate>)> {
         let canonical = model.contains('/');
         let mut providers = self.net.providers(&key(model)).await?;
@@ -413,7 +592,7 @@ impl Node {
         providers.sort();
         providers.dedup();
         let mine = match canonical {
-            true => self.pong().models.iter().any(|(_, i)| i.catalog_id.as_deref() == Some(model)),
+            true => self.pong().models.iter().any(|(n, i)| n == model || i.catalog_id.as_deref() == Some(model)),
             false => self.store.file(model).is_some() || self.other.as_ref().is_some_and(|o| o.has(model)),
         };
         if mine && !providers.contains(&self.net.me) {
@@ -432,10 +611,12 @@ impl Node {
             let Ok(Reply::Pong(pong)) = reply else { continue };
             let wanted = |n: &str, i: &ModelInfo| match (only, canonical) {
                 (Some(only), _) => only.contains(&i.sha256),
-                (None, true) => i.catalog_id.as_deref() == Some(model),
+                (None, true) => n == model || i.catalog_id.as_deref() == Some(model),
                 (None, false) => n == model,
             };
-            let found: Vec<(String, ModelInfo)> = pong.models.iter().filter(|(n, i)| wanted(n, i)).take(8).cloned().collect();
+            let tools = self.trusted_with_tools(id);
+            let found: Vec<(String, ModelInfo)> = pong.models.iter().filter(|(n, i)| wanted(n, i) && need.joins(i, tools))
+                .take(8).cloned().collect();
             for (name, info) in found {
                 if info.layers == 0 || info.layers > 1024 {
                     continue; // a peer's claim, not something to allocate for
@@ -449,7 +630,8 @@ impl Node {
                 }
                 let group = versions.entry(info.revision.clone()).or_default();
                 if !group.iter().any(|(_, c)| c.id == id) {
-                    group.push((name, Candidate { id, pong, info, delay }));
+                    let first = !need.vision || info.abilities.is_some_and(|a| a.vision);
+                    group.push((name, Candidate { id, pong, info, delay, first }));
                 }
             }
         }
@@ -461,7 +643,13 @@ impl Node {
             let wire = if canonical { format!("rev:{revision}") } else { model.to_string() };
             (wire, shown, group.into_iter().map(|(_, c)| c).collect())
         }).collect();
+        // Pictures need someone able to read them at the start of the route.
+        all.retain(|(_, _, peers)| peers.iter().any(|c| c.first));
         if all.is_empty() {
+            if need.tools || need.vision {
+                bail!("{model} cannot take this: no peer offers it with {}",
+                      if need.tools { "tools (from a peer trusted with them)" } else { "pictures" });
+            }
             bail!("no peer offers {model}");
         }
         let usable = all.iter().position(|(wire, _, peers)| route(wire, peers).is_ok()).unwrap_or(0);
@@ -495,9 +683,10 @@ impl Node {
                         written: &mut Written, stream: Option<&Stream>,
                         only: Option<&HashSet<String>>, files: &[String]) -> Result<Found> {
         loop {
-            let (wire, shown, peers) = self.lookup(model, only, files).await?;
+            let (wire, shown, peers) = self.lookup(model, only, files, Need::of(question)).await?;
             let model = wire.as_str();
-            let mut steps = route(model, &peers)?;
+            let tokens = Need::of(question).tokens;
+            let (mut context, mut steps) = fit(model, &peers, tokens, &Cut::new())?;
             // Only a chain whose neighbours reach each other will do.
             let mut cut = Cut::new();
             loop {
@@ -506,7 +695,7 @@ impl Node {
                     break;
                 }
                 cut.extend(broken);
-                steps = route_avoiding(model, &peers, &cut)?;
+                (context, steps) = fit(model, &peers, tokens, &cut)?;
             }
             let wait = |why: &str| {
                 if Instant::now() >= deadline { Err(anyhow!("{why} for {} s", WAIT.as_secs())) } else { Ok(()) }
@@ -521,7 +710,7 @@ impl Node {
                 let (id, address) = (peers[step.peer].id, peers[step.peer].pong.address.clone());
                 let keep = steps.iter().filter(|s| s.peer == step.peer)
                     .map(|s| (model.to_string(), s.start, s.end)).collect();
-                let request = Request::Load { model: model.into(), start: step.start, end: step.end, keep };
+                let request = Request::Load { model: model.into(), start: step.start, end: step.end, keep, context };
                 async move { (id, step.start, step.end, self.call(id, Some(&address), request).await) }
             });
             let (mut replan, mut failure) = (false, None);
@@ -551,13 +740,18 @@ impl Node {
             // Words of another model or version cannot be continued, nor can those of an
             // engine that only takes a conversation.
             if written.model != shown || written.revision != peers[0].info.revision || peers[0].info.whole {
-                if stream.is_some() && !written.text.is_empty() {
+                if stream.is_some() && !(written.text.is_empty() && written.reasoning.is_empty()) {
                     bail!("the answer broke off and cannot be continued by another model");
                 }
                 *written = Written { model: shown.clone(), revision: peers[0].info.revision.clone(), ..Default::default() };
             }
+            let max_tokens = match question.max_tokens {
+                NO_LIMIT if peers[0].info.abilities.is_none() => OLD_LIMIT,
+                n => n,
+            };
             let request = Request::Generate { session, model: model.into(), messages: question.messages.clone(),
-                                              max_tokens: question.max_tokens, route: hops.clone(),
+                                              tools: question.tools.clone(), think: question.think, context,
+                                              max_tokens, route: hops.clone(),
                                               sampling: question.sampling, guess: question.guess,
                                               done: written.tokens.clone(), from: self.net.me.to_string() };
             let (words, mut arriving) = mpsc::unbounded_channel();
@@ -570,7 +764,7 @@ impl Node {
             let reply = loop {
                 tokio::select! {
                     reply = &mut writing => break reply,
-                    Some((tokens, text)) = arriving.recv() => written.add(tokens, &text, stream),
+                    Some((tokens, text, thought)) = arriving.recv() => written.add(tokens, &text, &thought, stream),
                     // A closed channel without a "true" means nobody can cancel.
                     Ok(()) = async { cancelled.wait_for(|c| *c).await.map(drop) }, if !asked_to_stop => {
                         asked_to_stop = true;
@@ -579,27 +773,33 @@ impl Node {
                 }
             };
             self.listening.lock().expect("listening").remove(&session);
-            while let Ok((tokens, text)) = arriving.try_recv() {
-                written.add(tokens, &text, stream);
+            while let Ok((tokens, text, thought)) = arriving.try_recv() {
+                written.add(tokens, &text, &thought, stream);
             }
-            if let Ok(Reply::Answer(answer)) = &reply
-                && let Some(rest) = answer.text.get(written.text.len()..)
-            {
-                written.add(Vec::new(), rest, stream);
+            if let Ok(Reply::Answer(answer)) = &reply {
+                let text = answer.text.get(written.text.len()..).unwrap_or_default();
+                let thought = answer.reasoning.get(written.reasoning.len()..).unwrap_or_default();
+                written.add(Vec::new(), text, thought, stream);
             }
             if !matches!(reply, Ok(Reply::Answer(_))) {
                 // The first peer may be the one that died: free the other parts ourselves.
                 self.end_all(session, model, &hops).await;
             }
             return match reply? {
-                Reply::Answer(answer) => Ok(Found {
+                Reply::Answer(mut answer) => Ok(Found {
                     model: shown.clone(),
                     route: steps.iter().map(|s| (peers[s.peer].id.to_string(), s.start, s.end)).collect(),
                     loaded_now: Vec::new(),
                     failed: Vec::new(),
                     selection: None,
                     seconds: started.elapsed().as_secs_f64(),
-                    answer,
+                    // Tool calls nobody asked for, or from a peer not trusted with them, are dropped.
+                    answer: {
+                        if question.tools.is_none() || !self.trusted_with_tools(first.id) {
+                            answer.tool_calls = None;
+                        }
+                        answer
+                    },
                 }),
                 Reply::Failed { peer, reason } => Err(anyhow!("peer {peer}: {reason}")),
                 _ => Err(anyhow!("unexpected reply")),
@@ -620,14 +820,21 @@ impl Node {
         if messages.is_empty() {
             bail!("no messages");
         }
-        if let Some(m) = messages.iter().find(|m| !["system", "user", "assistant"].contains(&m.role.as_str())) {
+        if let Some(m) = messages.iter().find(|m| !["system", "user", "assistant", "tool"].contains(&m.role.as_str())) {
             bail!("unknown role {:?}", m.role);
         }
         // Select judges what is being asked now: the last thing the user said.
-        let question = &messages.iter().rev().find(|m| m.role == "user").ok_or_else(|| anyhow!("no user message"))?.content;
+        let last = messages.iter().rev().find(|m| m.role == "user").ok_or_else(|| anyhow!("no user message"))?;
+        let question = match last.content.trim().is_empty() && !last.images.is_empty() {
+            true => "Describe this picture.",
+            false => &last.content,
+        };
         let (selection, models, offered) = match models.is_empty() {
             true => {
-                let (selection, order, offered) = self.select(question, *size_preference).await?;
+                let (selection, order, offered) = self.select(question, *size_preference, Need::of(asked)).await?;
+                if let Some(to) = &stream {
+                    let _ = to.send(Event::Selected(selection.clone()));
+                }
                 (Some(selection), order, offered)
             }
             false => (None, models.to_vec(), Offered { models: HashMap::new(), checksums: HashMap::new() }),
@@ -676,8 +883,9 @@ mod tests {
     /// A peer holding nothing, offering a model of 16 layers and 100 MB each.
     fn peer(memory_mb: u64, slowdown: f64, delay: f64) -> Candidate {
         let info = ModelInfo { revision: "r".into(), sha256: String::new(), source: None, layers: 16, megabytes: 1600,
-                               kv_kb: 0, prompt_s: 0.0001, token_s: 0.001, calibrated: true, catalog_id: None, whole: false };
-        Candidate { id: PeerId::random(), delay, info,
+                               kv_kb: 0, prompt_s: 0.0001, token_s: 0.001, calibrated: true, catalog_id: None, whole: false,
+                               abilities: None, native_context: 0 };
+        Candidate { id: PeerId::random(), delay, info, first: true,
                     pong: Pong { address: String::new(), speed: Some(slowdown), memory_mb, models: Vec::new(), held: Vec::new() } }
     }
 
@@ -698,6 +906,17 @@ mod tests {
         peers.push(peer(850, 2.0, 0.002));
         let steps = route("m", &peers).expect("a plan");
         assert!(steps.len() == 2 && steps[1].peer == 20, "{steps:?}");
+    }
+
+    #[test]
+    fn only_able_and_trusted_models_take_tools_and_pictures() {
+        let mut info = peer(900, 1.0, 0.001).info;
+        let (plain, tools, vision) = (Need::default(), Need { tools: true, ..Default::default() },
+                                      Need { vision: true, ..Default::default() });
+        assert!(plain.can(&info, false) && !tools.can(&info, true) && !vision.can(&info, true));
+        info.abilities = Some(Abilities { tools: true, vision: false, thinking: false, context: 1024 });
+        assert!(tools.can(&info, true) && !tools.can(&info, false) && !vision.can(&info, true));
+        assert!(!Need { tokens: 2000, ..Default::default() }.fits(&info));
     }
 
     #[test]

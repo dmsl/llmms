@@ -12,10 +12,14 @@ llmms-node serve --models DIR [--listen /ip4/127.0.0.1/tcp/0] [--join ADDR]... [
                  [--allow-origin URL]  (a web page of that site may call --api from this machine's browser)
                  [--public] [--relay-server] [--mdns] [--behind-nat] [--peers FILE]
                  [--fetch SHA256]...   (copy these model files from other devices into --models)
+                 [--fetch-both OWNER/REPO/FILE]...  (download from Hugging Face and other devices at once)
                  [--upload-kbps N]     (most others may copy from us per second; 0: no limit)
                  [--engine URL]        (also offer the models of Ollama or vLLM at URL, whole only)
                  [--engine-names FILE] (JSON: engine's model name -> ModelDB name)
+                 [--private NAME]...   (do not offer this model of the engine to others)
                  [--trust-names]       (believe others' names for their engines' models)
+                 [--no-peer-tools]     (take tool calls only from --join and --tool-peer peers, not from any)
+                 [--tool-peer ID]...   (also take tool calls from this one peer)
                  (--public: the open network, no key. A meeting-point server: --public --relay-server)
                                                      (engine folder in LLMMS_ENGINE)
 llmms-node select --select DIR QUESTIONS.json     (a list of texts; prints weights and ranking)
@@ -23,6 +27,7 @@ llmms-node calibrate --models DIR [--threads N]
 llmms-node search WORDS                           (models on Hugging Face)
 llmms-node files OWNER/REPO [--select DIR]        (its model files and ModelDB name)
 llmms-node download OWNER/REPO FILE --models DIR [--select DIR]
+llmms-node id IDENTITY_FILE
 llmms-node rank --select DIR CASES.json           (for tests: ranking only)
 llmms-node ctl [--network-key FILE] ADDR raw REQUEST-JSON   (for tests)
 llmms-node ctl [--network-key FILE] ADDR status
@@ -59,6 +64,15 @@ async fn main() -> Result<()> {
     let secret = take(&mut args, "--network-key")?.map(|p| net::read_key(&p)).transpose()?;
     match args.first().map(String::as_str) {
         Some("keygen") => keygen(args.get(1).context(USAGE)?),
+        // The peer ID a node has with this identity file: what --tool-peer takes.
+        Some("id") => {
+            let file = args.get(1).context(USAGE)?;
+            if !Path::new(file).is_file() {
+                bail!("there is no identity file {file}: start the node once first");
+            }
+            println!("{}", net::identity(file)?.public().to_peer_id());
+            Ok(())
+        }
         Some("calibrate") => {
             let models = take(&mut args, "--models")?.context("--models DIR")?;
             let threads = take(&mut args, "--threads")?.map_or(Ok(4), |v| v.parse())?;
@@ -154,17 +168,33 @@ async fn main() -> Result<()> {
             }
             settings.peers_file = take(&mut args, "--peers")?.map(Into::into);
             settings.engine = take(&mut args, "--engine")?;
+            while let Some(name) = take(&mut args, "--private")? {
+                settings.engine_private.push(name);
+            }
             if let Some(file) = take(&mut args, "--engine-names")? {
                 settings.engine_names = serde_json::from_slice(&std::fs::read(&file)?).with_context(|| format!("bad {file}"))?;
+            }
+            while let Some(id) = take(&mut args, "--tool-peer")? {
+                settings.tool_peers.push(id);
             }
             settings.upload_kbps = take(&mut args, "--upload-kbps")?.map_or(Ok(0), |v| v.parse())?;
             for (name, flag) in [("--public", &mut settings.open), ("--relay-server", &mut settings.relay_server),
                                  ("--mdns", &mut settings.mdns), ("--behind-nat", &mut settings.behind_nat),
-                                 ("--trust-names", &mut settings.trust_names)] {
+                                 ("--trust-names", &mut settings.trust_names),
+                                 ] {
                 if let Some(i) = args.iter().position(|a| a == name) {
                     args.remove(i);
                     *flag = true;
                 }
+            }
+            if let Some(i) = args.iter().position(|a| a == "--no-peer-tools") {
+                args.remove(i);
+                settings.peer_tools = false;
+            }
+            let mut both = Vec::new();
+            while let Some(wanted) = take(&mut args, "--fetch-both")? {
+                let (repo, name) = wanted.rsplit_once('/').context("--fetch-both OWNER/REPO/FILE")?;
+                both.push((repo.to_string(), name.to_string()));
             }
             let mut fetch = Vec::new();
             while let Some(sha256) = take(&mut args, "--fetch")? {
@@ -174,7 +204,7 @@ async fn main() -> Result<()> {
                 bail!("unknown argument {}", args[1]);
             }
             let folder = settings.models.clone();
-            if !fetch.is_empty() && folder.is_none() {
+            if (!fetch.is_empty() || !both.is_empty()) && folder.is_none() {
                 bail!("--fetch needs --models");
             }
             load_engine()?;
@@ -183,13 +213,35 @@ async fn main() -> Result<()> {
             if let Some(address) = api {
                 println!("API http://{}", api::start(node.clone(), &address, page.as_deref()).await?);
             }
+            for (repo, name) in both {
+                let folder = folder.clone().expect("checked");
+                let node = node.clone();
+                tokio::spawn(async move {
+                    tokio::time::sleep(std::time::Duration::from_secs(2)).await; // meet the others first
+                    let devices = std::sync::atomic::AtomicUsize::new(0);
+                    let result = async {
+                        let hub = std::sync::Arc::new(hub::Hub::default());
+                        let details = tokio::task::block_in_place(|| hub.details(&repo))?;
+                        let file = details.files.iter().find(|f| f.name == name).context("the repository has no such model file")?;
+                        let path = node.download(hub, &repo, file, &folder, true, true, &Default::default(), &|_, _, n| {
+                            devices.fetch_max(n, std::sync::atomic::Ordering::Relaxed);
+                        }).await?;
+                        node.add_model(&path, None, &repo, true).await
+                    }
+                    .await;
+                    match result {
+                        Ok(name) => println!("FETCHED {name} from Hugging Face and {} devices", devices.into_inner()),
+                        Err(error) => println!("FETCH-FAILED {name} {error:#}"),
+                    }
+                });
+            }
             for sha256 in fetch {
                 let folder = folder.clone().expect("checked");
                 let node = node.clone();
                 tokio::spawn(async move {
                     tokio::time::sleep(std::time::Duration::from_secs(2)).await; // meet the others first
                     let devices = std::sync::atomic::AtomicUsize::new(0);
-                    let want = share::Want { sha256: sha256.clone(), shared: true, source: None };
+                    let want = share::Want { sha256: sha256.clone(), shared: true, source: None, keep_as: None, hub: None, readers: None };
                     let result = async {
                         let path = node.fetch_file(&want, &folder, &Default::default(), &|_, _, n| {
                             devices.fetch_max(n, std::sync::atomic::Ordering::Relaxed);
@@ -211,7 +263,7 @@ async fn main() -> Result<()> {
 }
 
 fn user(content: &str) -> wire::Message {
-    wire::Message { role: "user".into(), content: content.into() }
+    wire::Message { role: "user".into(), content: content.into(), ..Default::default() }
 }
 
 async fn ctl(args: &[String], secret: Option<libp2p::pnet::PreSharedKey>) -> Result<()> {
@@ -227,7 +279,7 @@ async fn ctl(args: &[String], secret: Option<libp2p::pnet::PreSharedKey>) -> Res
         ("raw", [json]) => serde_json::from_str(json)?,
         ("status", []) => Request::Ping,
         ("load", [model, start, end]) => {
-            Request::Load { model: model.clone(), start: start.parse()?, end: end.parse()?, keep: Vec::new() }
+            Request::Load { model: model.clone(), start: start.parse()?, end: end.parse()?, keep: Vec::new(), context: 0 }
         }
         ("unload", [model, start, end]) => Request::Unload { model: model.clone(), start: start.parse()?, end: end.parse()? },
         ("ask", [models, question, max_tokens]) => Request::Ask {
@@ -237,6 +289,8 @@ async fn ctl(args: &[String], secret: Option<libp2p::pnet::PreSharedKey>) -> Res
             max_tokens: max_tokens.parse()?,
             sampling,
             guess,
+            tools: None,
+            think: None,
         },
         ("generate", [model, question, max_tokens, hops @ ..]) => {
             let route = hops.iter().map(|h| {
@@ -244,9 +298,9 @@ async fn ctl(args: &[String], secret: Option<libp2p::pnet::PreSharedKey>) -> Res
                 let (start, end) = range.split_once(':').context("HOP = ADDR@START:END")?;
                 Ok(Hop { address: address.into(), start: start.parse()?, end: end.parse()? })
             }).collect::<Result<Vec<_>>>()?;
-            Request::Generate { session: rand::random(), model: model.clone(), messages: vec![user(question)],
+            Request::Generate { context: 0, session: rand::random(), model: model.clone(), messages: vec![user(question)],
                                 max_tokens: max_tokens.parse()?, route, sampling, guess, done: Vec::new(),
-                                from: String::new() }
+                                from: String::new(), tools: None, think: None }
         }
         _ => bail!("{USAGE}"),
     };
