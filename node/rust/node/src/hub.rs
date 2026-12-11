@@ -48,6 +48,11 @@ fn plain(part: &str) -> bool {
         && part.chars().all(|c| c.is_ascii_alphanumeric() || "._-".contains(c))
 }
 
+/// A picture reader as it is kept next to its model.
+pub fn reader(name: &str) -> bool {
+    plain(name) && name.ends_with(".mmproj")
+}
+
 /// One whole model file with a harmless name; not a piece of a split model or an add-on.
 pub fn usable(name: &str) -> bool {
     let low = name.to_lowercase();
@@ -167,6 +172,26 @@ impl Hub {
         })
     }
 
+    /// Exactly these bytes of one file, unchecked: for a download that takes pieces from
+    /// other devices too.
+    pub(crate) fn range(&self, repo: &str, name: &str, first: u64, length: u64) -> Result<Vec<u8>> {
+        check_repo(repo)?;
+        if !plain(name) {
+            bail!("not a file name: {name}");
+        }
+        let reply = self.agent.get(format!("{}/{repo}/resolve/main/{name}", self.base))
+            .header("range", format!("bytes={first}-{}", first + length - 1)).call().context("Hugging Face")?;
+        if reply.status() != 206 && !(reply.status() == 200 && first == 0) {
+            bail!("the server cannot send a part of a file (status {})", reply.status());
+        }
+        let mut bytes = Vec::with_capacity(length as usize);
+        reply.into_body().into_reader().take(length).read_to_end(&mut bytes)?;
+        if bytes.len() as u64 != length {
+            bail!("the connection broke");
+        }
+        Ok(bytes)
+    }
+
     /// Fetch one file into `folder`. What was fetched earlier stays in "<name>.part". The
     /// result has exactly the published checksum, or there is none.
     pub fn download(&self, repo: &str, file: &File, folder: &Path, stop: &AtomicBool, progress: &dyn Fn(u64))
@@ -179,7 +204,48 @@ impl Hub {
         if done.exists() {
             bail!("{} is already here", file.name);
         }
-        let part = folder.join(format!("{}.part", file.name));
+        // A model that reads pictures comes with a second file, kept as <model>.mmproj. It
+        // comes first, so that a model is never here without it.
+        if let Some(reader) = self.projector(repo, &file.name)? {
+            let kept = crate::engine::projector(&done);
+            if !kept.exists() {
+                self.fetch(repo, &reader, &kept, folder, stop, &|_| {})?;
+            }
+        }
+        self.fetch(repo, file, &done, folder, stop, progress)?;
+        Ok(done)
+    }
+
+    /// The picture reader a repository offers for its models, if any: the one packed like the
+    /// model, else in half precision, else the smallest.
+    pub(crate) fn projector(&self, repo: &str, model: &str) -> Result<Option<File>> {
+        let readers = self.projectors(repo)?;
+        let packing = model.trim_end_matches(".gguf").rsplit(['-', '.']).next().unwrap_or_default().to_lowercase();
+        let like = |word: &str| readers.iter().find(|r| r.name.to_lowercase().contains(word)).cloned();
+        Ok(like(&packing).or_else(|| like("f16")).or_else(|| readers.iter().min_by_key(|r| r.size).cloned()))
+    }
+
+    /// All the picture readers a repository offers.
+    pub fn projectors(&self, repo: &str) -> Result<Vec<File>> {
+        check_repo(repo)?;
+        let found = self.json(&format!("/api/models/{repo}"), &[("blobs", "true")])?;
+        let readers: Vec<File> = found["siblings"].as_array().context("no file list")?.iter()
+            .filter_map(|f| {
+                let name = f["rfilename"].as_str().filter(|n| plain(n) && n.ends_with(".gguf"))?.to_string();
+                if !name.to_lowercase().contains("mmproj") {
+                    return None;
+                }
+                let sha256 = f["lfs"]["sha256"].as_str().filter(|h| h.len() == 64)?.to_lowercase();
+                Some(File { name, size: f["size"].as_u64()?, sha256 })
+            })
+            .collect();
+        Ok(readers)
+    }
+
+    /// Fetch one file of a repository to `done`, checking it.
+    pub(crate) fn fetch(&self, repo: &str, file: &File, done: &Path, folder: &Path, stop: &AtomicBool, progress: &dyn Fn(u64))
+             -> Result<()> {
+        let part = PathBuf::from(format!("{}.part", done.display()));
         let mut have = fs::metadata(&part).map_or(0, |m| m.len());
         if have > file.size {
             have = 0;
@@ -189,8 +255,9 @@ impl Hub {
             bail!("not enough disk space: {} MB needed, {} MB free", (file.size - have + SPARE) >> 20, free >> 20);
         }
         let mut digest = Sha256::new();
-        let mut out = fs::OpenOptions::new().create(true).append(true).open(&part)?;
+        let mut out = fs::OpenOptions::new().create(true).truncate(false).write(true).open(&part)?;
         out.set_len(have)?;
+        std::io::Seek::seek(&mut out, std::io::SeekFrom::Start(have))?;
         std::io::copy(&mut fs::File::open(&part)?, &mut digest)?;
         let url = format!("{}/{repo}/resolve/main/{}", self.base, file.name);
         let mut block = vec![0u8; 256 << 10];
@@ -232,8 +299,8 @@ impl Hub {
             fs::remove_file(&part)?;
             bail!("the file did not arrive intact (wrong checksum): removed");
         }
-        fs::rename(&part, &done)?;
-        Ok(done)
+        fs::rename(&part, done)?;
+        Ok(())
     }
 }
 

@@ -1,7 +1,7 @@
 //! What a node does with each request.
 use sha2::{Digest, Sha256};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     pin::Pin,
     sync::{Arc, Mutex, atomic::{AtomicBool, Ordering}},
     time::Instant,
@@ -17,7 +17,7 @@ use crate::{
     engine::{CHUNK, CTX, Job, Part, Store},
     net::{Net, peer_of},
     select::Selector,
-    wire::{Answer, Frame, GUESSES, Hop, Message, Pong, Reply, Request, Sampling, Spent},
+    wire::{Answer, Frame, GUESSES, NO_LIMIT, Hop, Message, Pong, Reply, Request, Sampling, Spent},
 };
 
 pub struct Node {
@@ -32,7 +32,7 @@ pub struct Node {
     /// Answers being written here, each with who asked and its "stop" flag.
     pub running: Mutex<HashMap<u64, (PeerId, Arc<AtomicBool>)>>,
     /// Answers asked for here, each with the peer writing it and where its words go.
-    pub listening: Mutex<HashMap<u64, (PeerId, mpsc::UnboundedSender<(Vec<i32>, String)>)>>,
+    pub listening: Mutex<HashMap<u64, (PeerId, mpsc::UnboundedSender<(Vec<i32>, String, String)>)>>,
     /// Downloads from other devices under way, by checksum.
     pub fetching: Mutex<HashMap<String, Arc<crate::share::Fetching>>>,
     /// What Hugging Face said about (repository, checksum): the ModelDB name, and until when
@@ -48,6 +48,10 @@ pub struct Node {
     pub other: Option<Arc<crate::other::Other>>,
     /// Believe others' names for models that nothing can check (the owner's choice).
     pub trust_names: bool,
+    /// The nodes this one joined through: the only strangers whose tool calls are taken.
+    pub seeds: HashSet<PeerId>,
+    /// Take tool calls from any peer (--peer-tools).
+    pub peer_tools: bool,
 }
 
 /// One computation passed along a route.
@@ -65,6 +69,10 @@ pub struct Kind {
 pub struct Wanted {
     pub session: u64,
     pub max_tokens: usize,
+    pub tools: Option<String>,
+    pub think: Option<bool>,
+    /// Tokens every part of the route holds (0: the small default).
+    pub context: u32,
     pub sampling: Option<Sampling>,
     pub guess: usize,
     pub done: Vec<i32>,
@@ -108,6 +116,47 @@ async fn shown(tokenizer: &Part, tokens: &[i32]) -> Option<String> {
     tokenizer.text(tokens.to_vec()).await.ok().filter(|t| !t.ends_with('\u{fffd}'))
 }
 
+/// An answer read from the written words.
+#[derive(Default)]
+struct Said {
+    content: String,
+    reasoning: String,
+    calls: Vec<serde_json::Value>,
+}
+
+async fn said(tokenizer: &Part, tokens: &[i32], metadata: &Arc<String>, partial: bool) -> Option<Said> {
+    if tokens.is_empty() {
+        return Some(Said::default());
+    }
+    tokenizer.text(tokens.to_vec()).await.ok().filter(|t| !partial || !t.ends_with('\u{fffd}'))?;
+    let read = tokenizer.parse(tokens.to_vec(), metadata.clone(), partial).await.ok()?;
+    let read: serde_json::Value = serde_json::from_str(&read).ok()?;
+    let text = |name: &str| read[name].as_str().unwrap_or_default().to_string();
+    Some(Said { content: text("content"), reasoning: text("reasoning_content"),
+                calls: read["tool_calls"].as_array().cloned().unwrap_or_default() })
+}
+
+/// The bytes of a "data:image/...;base64," address.
+fn picture(address: &str) -> Result<Vec<u8>> {
+    use base64::Engine as _;
+    let (head, data) = address.split_once(',').context("not a data address")?;
+    if !head.ends_with(";base64") {
+        bail!("a picture must be sent as base64");
+    }
+    base64::engine::general_purpose::STANDARD.decode(data.trim()).context("a picture that is not base64")
+}
+
+/// Where picture tokens sit, and (with a picture's last piece) where the next one goes.
+type Place = (Vec<i32>, Option<u64>);
+
+/// What a prompt is made of, ready to be computed.
+struct Ready {
+    media: Option<(String, Vec<Vec<u8>>)>,
+    tokens: Vec<i32>,
+    /// To read reasoning and tool calls from the answer.
+    metadata: Option<Arc<String>>,
+}
+
 /// Gives a peer's slot back when its request is done.
 struct Turn(Arc<Node>, (PeerId, u8));
 
@@ -137,8 +186,8 @@ impl Node {
 
     /// Run one step along `route`, which starts at this node. Consecutive parts held here
     /// are chained in memory; the rest of the route is passed on with the activations.
-    async fn pass(&self, kind: Kind, model: &str, tokens: Vec<i32>, mut frame: Option<Frame>, route: &[Hop])
-                  -> Result<(Vec<i32>, Vec<Spent>)> {
+    async fn pass(&self, kind: Kind, model: &str, tokens: Vec<i32>, mut frame: Option<Frame>, place: Place,
+                  route: &[Hop]) -> Result<(Vec<i32>, Vec<Spent>)> {
         let me = self.net.me.to_string();
         let mut spent = Vec::new();
         let mut at = 0;
@@ -150,7 +199,8 @@ impl Node {
                 bail!("layers {}..{} need the previous layers' output", hop.start, hop.end);
             }
             let out = part.run(Job { session: kind.session, past: kind.past, tokens: tokens.clone(), input,
-                                     step: kind.step, verify: kind.verify, sampling: kind.sampling }).await?;
+                                     step: kind.step, verify: kind.verify, sampling: kind.sampling,
+                                     positions: place.0.clone(), then: place.1, media: None }).await?;
             spent.push(Spent { peer: me.clone(), layers: hop.end - hop.start, micros: out.micros });
             at += 1;
             if at == route.len() {
@@ -161,7 +211,15 @@ impl Node {
         if at == 0 {
             bail!("the route does not start here");
         }
-        let next = &route[at];
+        let (tokens, more) = self.onward(kind, model, tokens, frame, place, &route[at..]).await?;
+        spent.extend(more);
+        Ok((tokens, spent))
+    }
+
+    /// Hand the work to the peer holding the next layers.
+    async fn onward(&self, kind: Kind, model: &str, tokens: Vec<i32>, frame: Option<Frame>, place: Place,
+                    route: &[Hop]) -> Result<(Vec<i32>, Vec<Spent>)> {
+        let next = route.first().context("no layers left")?;
         // The devices further on compute on numbers, not on the words: they are sent blanks.
         // Two options need the words there (checking guesses, and a repeat penalty).
         let needed = kind.verify || kind.sampling.is_some_and(|s| s.repeat_penalty != 1.0);
@@ -170,13 +228,10 @@ impl Node {
             eprintln!("SEEN sends {} words, {} not blank", tokens.len(), tokens.iter().filter(|t| **t != 0).count());
         }
         let request = Request::Run { session: kind.session, past: kind.past, model: model.into(), tokens, step: kind.step,
-                                     frame, route: route[at..].to_vec(), verify: kind.verify, sampling: kind.sampling };
+                                     frame, route: route.to_vec(), verify: kind.verify, sampling: kind.sampling, positions: place.0, then: place.1 };
         let theirs = peer_of(&next.address)?.1.to_string();
         match self.net.send(&next.address, request).await {
-            Ok(Reply::Token { tokens, spent: more }) => {
-                spent.extend(more);
-                Ok((tokens, spent))
-            }
+            Ok(Reply::Token { tokens, spent }) => Ok((tokens, spent)),
             Ok(Reply::Failed { peer, reason }) => Err(Blame(peer, reason).into()),
             Ok(_) => Err(Blame(theirs, "unexpected reply".into()).into()),
             Err(error) => Err(Blame(theirs, format!("unreachable: {error}")).into()),
@@ -224,7 +279,7 @@ impl Node {
         Ok(())
     }
 
-    async fn generate(self: &Arc<Self>, model: &str, messages: Vec<Message>, wanted: Wanted, route: &[Hop])
+    async fn generate(self: &Arc<Self>, model: &str, messages: Vec<Message>, mut wanted: Wanted, route: &[Hop])
                       -> Result<Reply> {
         self.check(model, route)?;
         let first = route.first().context("empty route")?;
@@ -234,32 +289,48 @@ impl Node {
         if let Some(other) = self.other.clone().filter(|o| o.has(model)) {
             return self.generate_elsewhere(other, model, messages, wanted).await;
         }
+        // The first part of the route makes the prompt and reads the answer, whether it
+        // holds the whole model or only its first layers.
         let tokenizer: Part = self.store.part(model, first.start, first.end)?;
-        let prompt = tokenizer.prompt(messages).await?;
-        let length = prompt.len().saturating_add(wanted.max_tokens.max(wanted.done.len()));
-        if length > CTX as usize {
-            bail!("too long: {} prompt tokens plus {} exceed {CTX}", prompt.len(), wanted.max_tokens);
+        let abilities = self.store.file(model).and_then(|f| f.info.abilities).unwrap_or_default();
+        let pictures: Vec<String> = messages.iter().flat_map(|m| m.images.iter().cloned()).collect();
+        let tooling = wanted.tools.is_some() || messages.iter().any(|m| m.tool_calls.is_some() || m.role == "tool");
+        if tooling && !abilities.tools {
+            bail!("{model} cannot take tools");
         }
+        if !pictures.is_empty() && !abilities.vision {
+            bail!("{model} cannot take pictures here: there is no .mmproj file next to it");
+        }
+        wanted.context = wanted.context.max(CTX).min(tokenizer.context());
+        let ready = if tooling || !pictures.is_empty() || wanted.think.is_some() || abilities.thinking {
+            let made = tokenizer.chat(messages, wanted.tools.clone(), wanted.think).await?;
+            let files = pictures.iter().map(|p| picture(p)).collect::<Result<Vec<_>>>()?;
+            Ready { media: made.media.map(|text| (text, files)), tokens: made.tokens,
+                    metadata: Some(Arc::new(made.metadata)) }
+        } else {
+            Ready { media: None, tokens: tokenizer.prompt(messages).await?, metadata: None }
+        };
         let stop = Arc::new(AtomicBool::new(false));
         let session = wanted.session;
         let asker_id: PeerId = wanted.from.parse().unwrap_or(self.net.me);
         self.running.lock().expect("running").insert(session, (asker_id, stop.clone()));
         // Words are sent from their own task, so writing never waits for the asker.
-        let (words, mut queue) = mpsc::unbounded_channel::<(Vec<i32>, String)>();
+        let (words, mut queue) = mpsc::unbounded_channel::<(Vec<i32>, String, String)>();
         let asker: Option<PeerId> = wanted.from.parse().ok();
         let node = self.clone();
         let sender = tokio::spawn(async move {
-            while let Some((mut tokens, mut text)) = queue.recv().await {
-                while let Ok((more, rest)) = queue.try_recv() {
+            while let Some((mut tokens, mut text, mut reasoning)) = queue.recv().await {
+                while let Ok((more, rest, thought)) = queue.try_recv() {
                     tokens.extend(more);
                     text.push_str(&rest);
+                    reasoning.push_str(&thought);
                 }
                 if let Some(asker) = asker {
-                    let _ = node.call(asker, None, Request::Piece { session, tokens, text }).await;
+                    let _ = node.call(asker, None, Request::Piece { session, tokens, text, reasoning }).await;
                 }
             }
         });
-        let result = self.words(model, &prompt, &wanted, route, &tokenizer, &stop, words).await;
+        let result = self.words(model, ready, &wanted, route, &tokenizer, &stop, words).await;
         let _ = sender.await; // every word arrives before the finished answer
         self.running.lock().expect("running").remove(&session);
         self.end_all(session, model, route).await;
@@ -273,44 +344,57 @@ impl Node {
         let session = wanted.session;
         let asker: Option<PeerId> = wanted.from.parse().ok();
         self.running.lock().expect("running").insert(session, (asker.unwrap_or(self.net.me), stop.clone()));
-        let (words, mut queue) = mpsc::unbounded_channel::<String>();
+        let (words, mut queue) = mpsc::unbounded_channel::<(String, String)>();
         let node = self.clone();
         let sender = tokio::spawn(async move {
-            while let Some(mut text) = queue.recv().await {
-                while let Ok(more) = queue.try_recv() {
+            while let Some((mut text, mut reasoning)) = queue.recv().await {
+                while let Ok((more, thought)) = queue.try_recv() {
                     text.push_str(&more);
+                    reasoning.push_str(&thought);
                 }
                 if let Some(asker) = asker {
-                    let _ = node.call(asker, None, Request::Piece { session, tokens: Vec::new(), text }).await;
+                    let _ = node.call(asker, None, Request::Piece { session, tokens: Vec::new(), text, reasoning }).await;
                 }
             }
         });
         let started = Instant::now();
         let (name, stopped) = (model.to_string(), stop.clone());
         let written = tokio::task::spawn_blocking(move || {
-            other.chat(&name, &messages, wanted.max_tokens, wanted.sampling, &stopped, &mut |piece| {
-                let _ = words.send(piece.to_string());
+            let ask = crate::other::Ask { messages: &messages, tools: wanted.tools.as_deref(), think: wanted.think,
+                                          max_tokens: wanted.max_tokens, sampling: wanted.sampling };
+            other.chat(&name, &ask, &stopped, &mut |piece, thought| {
+                let _ = words.send((piece.to_string(), thought.to_string()));
             })
         })
         .await;
         let _ = sender.await;
         self.running.lock().expect("running").remove(&session);
         let written = written??;
-        Ok(Reply::Answer(Answer { finish: written.finish, prompt_tokens: 0, text: written.text, tokens: Vec::new(),
+        Ok(Reply::Answer(Answer { finish: written.finish, prompt_tokens: written.prompt_tokens, text: written.text, tokens: Vec::new(),
+                                  reasoning: written.reasoning, tool_calls: written.tool_calls,
+                                  completion_tokens: written.completion_tokens,
                                   prompt_ms: started.elapsed().as_secs_f64() * 1000.0, per_token_ms: 0.0,
                                   spent: Vec::new(), guessed: 0, guessed_right: 0 }))
     }
 
     #[allow(clippy::too_many_arguments)]
-    async fn words(self: &Arc<Self>, model: &str, prompt: &[i32], wanted: &Wanted, route: &[Hop], tokenizer: &Part,
-                   stop: &AtomicBool, send: mpsc::UnboundedSender<(Vec<i32>, String)>) -> Result<Reply> {
+    async fn words(self: &Arc<Self>, model: &str, ready: Ready, wanted: &Wanted, route: &[Hop], tokenizer: &Part,
+                   stop: &AtomicBool, send: mpsc::UnboundedSender<(Vec<i32>, String, String)>) -> Result<Reply> {
+        let Ready { media, tokens: prompt, metadata } = ready;
         let stopped = || if stop.load(Ordering::Relaxed) { Err(anyhow::anyhow!("cancelled")) } else { Ok(()) };
         // Words written earlier are read like the prompt.
-        let mut history = prompt.to_vec();
+        let mut history = prompt.clone();
         history.extend(&wanted.done);
         let mut tokens = wanted.done.clone();
-        let (mut sent, mut sent_text) = (tokens.len(), shown(tokenizer, &tokens).await.unwrap_or_default().len());
-        let guess = if wanted.sampling.is_some() { 0 } else { wanted.guess.min(GUESSES) };
+        let (mut sent, mut sent_text) = (tokens.len(), 0);
+        let mut told = Said::default();
+        match &metadata {
+            Some(metadata) => told = said(tokenizer, &tokens, metadata, true).await.unwrap_or_default(),
+            None => sent_text = shown(tokenizer, &tokens).await.unwrap_or_default().len(),
+        }
+        // Positions in a picture are not one per token, so nothing is guessed (and taken
+        // back) after one.
+        let guess = if wanted.sampling.is_some() || media.is_some() { 0 } else { wanted.guess.min(GUESSES) };
         let mut kind = Kind { session: wanted.session, past: 0, step: false, verify: false, sampling: wanted.sampling };
 
         let (head, last) = history.split_at(history.len().checked_sub(1).context("empty prompt")?);
@@ -334,14 +418,48 @@ impl Node {
         };
         let started = Instant::now();
         let mut token = None;
-        if tokens.len() < wanted.max_tokens {
+        // Pictures are read by the first part; what it computes goes on piece by piece.
+        let mut seen_in_pictures = 0;
+        if let Some((text, files)) = media {
+            let out = tokenizer.run(Job { session: wanted.session, past: 0, tokens: Vec::new(), input: None,
+                                          step: false, verify: false, sampling: None, positions: Vec::new(),
+                                          then: None, media: Some((text, files)) }).await?;
+            seen_in_pictures = out.count;
+            let rest = &route[1..];
+            if rest.is_empty() {
+                kind.past = out.count;
+            }
+            let last_piece = out.pieces.len().saturating_sub(1);
+            for (i, piece) in out.pieces.into_iter().enumerate() {
+                stopped()?;
+                let (blank, frame) = (vec![0; piece.tokens], Some(Frame::from(piece.frame)));
+                let place = (piece.positions, out.position.filter(|_| i == last_piece));
+                if self.mine(&rest[0]) {
+                    self.pass(kind, model, blank, frame, place, rest).await?;
+                } else {
+                    self.onward(kind, model, blank, frame, place, rest).await?;
+                }
+                kind.past += piece.tokens;
+            }
+        }
+        let prompt_tokens = seen_in_pictures + prompt.len();
+        // No limit: as much as the context holds.
+        let context = wanted.context as usize;
+        let max_tokens = match wanted.max_tokens {
+            NO_LIMIT => context.saturating_sub(prompt_tokens).max(1),
+            n => n,
+        };
+        if prompt_tokens.saturating_add(max_tokens.max(wanted.done.len())) > context {
+            bail!("too long: {prompt_tokens} prompt tokens plus {max_tokens} exceed {context}");
+        }
+        if tokens.len() < max_tokens {
             for chunk in head.chunks(CHUNK) {
                 stopped()?;
-                self.pass(kind, model, chunk.to_vec(), None, route).await?;
+                self.pass(kind, model, chunk.to_vec(), None, Place::default(), route).await?;
                 kind.past += chunk.len();
             }
             kind.step = true;
-            token = reveal(self.pass(kind, model, last.to_vec(), None, route).await?.0, kind.past).first().copied();
+            token = reveal(self.pass(kind, model, last.to_vec(), None, Place::default(), route).await?.0, kind.past).first().copied();
             kind.past += 1;
         }
         let prompt_ms = started.elapsed().as_secs_f64() * 1000.0;
@@ -352,7 +470,7 @@ impl Node {
         let (mut guessed, mut guessed_right) = (0, 0);
         let mut finish = "length";
         let mut right_at = 0;
-        while tokens.len() < wanted.max_tokens {
+        while tokens.len() < max_tokens {
             stopped()?;
             let confirmed = right.get(right_at).copied();
             let next = match confirmed {
@@ -365,13 +483,22 @@ impl Node {
             }
             tokens.push(next);
             history.push(next);
-            if let Some(text) = shown(tokenizer, &tokens).await
+            if let Some(metadata) = &metadata {
+                if let Some(now) = said(tokenizer, &tokens, metadata, true).await {
+                    let new = |now: &str, before: &str| now.strip_prefix(before).unwrap_or_default().to_string();
+                    let (text, thought) = (new(&now.content, &told.content), new(&now.reasoning, &told.reasoning));
+                    let _ = send.send((tokens[sent..].to_vec(), text.clone(), thought.clone()));
+                    sent = tokens.len();
+                    told.content.push_str(&text);
+                    told.reasoning.push_str(&thought);
+                }
+            } else if let Some(text) = shown(tokenizer, &tokens).await
                 && let Some(new) = text.get(sent_text..)
             {
-                let _ = send.send((tokens[sent..].to_vec(), new.to_string()));
+                let _ = send.send((tokens[sent..].to_vec(), new.to_string(), String::new()));
                 (sent, sent_text) = (tokens.len(), text.len());
             }
-            if tokens.len() == wanted.max_tokens {
+            if tokens.len() == max_tokens {
                 break;
             }
             if confirmed.is_some() {
@@ -383,11 +510,11 @@ impl Node {
                 continue;
             }
             // Nothing confirmed waiting: compute on `next`, with guesses after it if any.
-            let more = guesses(&history, guess.min(wanted.max_tokens - tokens.len() - 1));
+            let more = guesses(&history, guess.min(max_tokens - tokens.len() - 1));
             let spent;
             if more.is_empty() {
                 kind.verify = false;
-                let (found, work) = self.pass(kind, model, vec![next], None, route).await?;
+                let (found, work) = self.pass(kind, model, vec![next], None, Place::default(), route).await?;
                 let found = reveal(found, kind.past);
                 kind.past += 1;
                 token = found.first().copied();
@@ -396,7 +523,7 @@ impl Node {
                 kind.verify = true;
                 let mut window = vec![next];
                 window.extend(&more);
-                let (found, work) = self.pass(kind, model, window, None, route).await?;
+                let (found, work) = self.pass(kind, model, window, None, Place::default(), route).await?;
                 let found = reveal(found, kind.past);
                 // The engine stops after the first wrong guess: its last word is the next one.
                 if found.is_empty() || found.len() > more.len() + 1 {
@@ -419,9 +546,36 @@ impl Node {
         }
         let written = (tokens.len() - wanted.done.len()).max(1);
         let per_token_ms = started.elapsed().as_secs_f64() * 1000.0 / written as f64;
-        let text = tokenizer.text(tokens.clone()).await?;
-        Ok(Reply::Answer(Answer { finish: finish.into(), prompt_tokens: prompt.len(), text, tokens, prompt_ms,
-                                  per_token_ms, spent: total, guessed, guessed_right }))
+        let text;
+        let (mut reasoning, mut calls) = (String::new(), Vec::new());
+        match &metadata {
+            Some(metadata) => {
+                // A cut-off answer can only be read as an unfinished one.
+                let whole = if finish == "stop" { said(tokenizer, &tokens, metadata, false).await } else { None };
+                match match whole { Some(read) => Some(read), None => said(tokenizer, &tokens, metadata, true).await } {
+                    Some(read) => {
+                        (text, reasoning) = (read.content, read.reasoning);
+                        if finish == "stop" {
+                            calls = read.calls;
+                        }
+                    }
+                    None => text = tokenizer.text(tokens.clone()).await?,
+                }
+            }
+            None => text = tokenizer.text(tokens.clone()).await?,
+        }
+        let tool_calls = (!calls.is_empty()).then(|| {
+            finish = "tool_calls";
+            for (i, call) in calls.iter_mut().enumerate() {
+                if call["id"].as_str().is_none_or(str::is_empty) {
+                    call["id"] = format!("call_{:08x}_{i}", wanted.session as u32).into();
+                }
+            }
+            serde_json::Value::from(calls).to_string()
+        });
+        Ok(Reply::Answer(Answer { finish: finish.into(), prompt_tokens, text, tokens, prompt_ms,
+                                  per_token_ms, spent: total, guessed, guessed_right,
+                                  reasoning, tool_calls, completion_tokens: 0 }))
     }
 
     /// What this node has, as told to its owner.
@@ -441,9 +595,12 @@ impl Node {
             .collect();
         models.sort_by(|a, b| a.0.cmp(&b.0));
         let mut held: Vec<_> = self.store.held().into_iter().filter(|h| !hidden.contains(&h.model)).collect();
-        for (name, info, ready) in self.other.iter().flat_map(|o| o.offered(&self.net.me.to_string())) {
+        for (name, info, ready) in self.other.iter().flat_map(|o| {
+            let offered = o.offered(&self.net.me.to_string()).into_iter();
+            offered.filter(|(n, ..)| from == self.net.me || o.shared(n))
+        }) {
             if ready {
-                held.push(crate::wire::Held { model: name.clone(), start: 0, end: 1, megabytes: 0, ready: true, busy: false });
+                held.push(crate::wire::Held { model: name.clone(), start: 0, end: 1, megabytes: 0, ready: true, busy: false, context: 0 });
             }
             models.push((name, info));
         }
@@ -471,7 +628,8 @@ impl Node {
         // allowed: it is how the owner's own route reaches a part held here.)
         if from != self.net.me
             && let Request::Load { model, .. } | Request::Generate { model, .. } = request
-            && self.store.file(model).is_some_and(|f| !f.shared)
+            && (self.store.file(model).is_some_and(|f| !f.shared)
+                || self.other.as_ref().is_some_and(|o| o.has(model) && !o.shared(model)))
         {
             bail!("no file for {model}");
         }
@@ -504,12 +662,12 @@ impl Node {
             let result: Result<Reply> = async {
                 let _turn = self.allow(from, &request)?;
                 Ok(match request {
-                    Request::Load { model, start, end, keep } => {
+                    Request::Load { model, start, end, keep, context } => {
                         // The other engine loads its models itself, at the first question.
                         if self.other.as_ref().is_some_and(|o| o.has(&model)) {
                             return Ok(Reply::Done("loaded by its own engine".into()));
                         }
-                        Reply::Done(self.store.load(&model, start, end, &keep).await?)
+                        Reply::Done(self.store.load(&model, start, end, &keep, context).await?)
                     }
                     Request::Unload { model, start, end } => Reply::Done(self.store.unload(&model, start, end)?),
                     Request::Ping => Reply::Pong(self.pong_for(from)),
@@ -524,30 +682,30 @@ impl Node {
                     }
                     Request::Offer { sha256 } => Reply::Offer(self.offer(from, &sha256)?),
                     Request::Chunk { sha256, index } => Reply::Chunk(self.piece(from, &sha256, index).await?.into()),
-                    Request::Ask { models, messages, max_tokens, size_preference, sampling, guess } => {
+                    Request::Ask { models, messages, max_tokens, size_preference, sampling, guess, tools, think } => {
                         let (_keep, never) = tokio::sync::watch::channel(false);
-                        let question = Question { models, messages, max_tokens, size_preference, sampling, guess };
+                        let question = Question { models, messages, max_tokens, size_preference, sampling, guess, tools, think };
                         Reply::Found(self.ask(&question, never, None).await?)
                     }
-                    Request::Generate { session, model, messages, max_tokens, route, sampling, guess, done, from: wants } => {
+                    Request::Generate { session, model, messages, max_tokens, route, sampling, guess, done, from: wants, tools, think, context } => {
                         // The words go to whoever asked, never to a third party it names.
                         let back = if wants.is_empty() { String::new() } else { from.to_string() };
-                        let wanted = Wanted { session, max_tokens, sampling, guess, done, from: back };
+                        let wanted = Wanted { session, max_tokens, sampling, guess, done, from: back, tools, think, context };
                         self.generate(&model, messages, wanted, &route).await?
                     }
-                    Request::Piece { session, tokens, text } => {
+                    Request::Piece { session, tokens, text, reasoning } => {
                         if let Some((writer, to)) = self.listening.lock().expect("listening").get(&session)
                             && *writer == from
                         {
-                            let _ = to.send((tokens, text));
+                            let _ = to.send((tokens, text, reasoning));
                         }
                         Reply::Done("received".into())
                     }
-                    Request::Run { session, past, model, tokens, step, frame, route, verify, sampling } => {
+                    Request::Run { session, past, model, tokens, step, frame, route, verify, sampling, positions, then } => {
                         let kind = Kind { session, past, step, verify, sampling };
                         // Our layers are the last ones: hide what we picked from those it passes.
                         let ours = route.iter().all(|h| self.mine(h));
-                        let (mut picked, spent) = self.pass(kind, &model, tokens, frame, &route).await?;
+                        let (mut picked, spent) = self.pass(kind, &model, tokens, frame, (positions, then), &route).await?;
                         if ours && let Some((key, _)) = self.secrets.lock().expect("secrets").get(&session) {
                             mask(&mut picked, key, past);
                         } else if seen() && !ours {

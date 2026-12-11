@@ -51,8 +51,14 @@ pub struct Settings {
     pub engine: Option<String>,
     /// What that engine calls a model -> its ModelDB name, for Select.
     pub engine_names: std::collections::HashMap<String, String>,
+    /// Models of that engine that are not offered to others.
+    pub engine_private: Vec<String>,
     /// Believe the ModelDB names others give for their engines' models, which nothing can check.
     pub trust_names: bool,
+    /// Take tool calls from any peer, not only from the nodes joined through.
+    pub peer_tools: bool,
+    /// Single peers whose tool calls are taken (--tool-peer).
+    pub tool_peers: Vec<String>,
 }
 
 impl Default for Settings {
@@ -60,7 +66,8 @@ impl Default for Settings {
         Settings { models: None, listen: "/ip4/127.0.0.1/tcp/0".into(), advertise: None, join: Vec::new(),
                    memory_mb: 2048, threads: None, select: None, network_key: None, identity: None,
                    open: false, mdns: false, relay_server: false, behind_nat: false, peers_file: None, upload_kbps: 0,
-                   engine: None, engine_names: Default::default(), trust_names: false }
+                   engine: None, engine_names: Default::default(), trust_names: false, engine_private: Vec::new(),
+                   peer_tools: true, tool_peers: Vec::new() }
     }
 }
 
@@ -68,7 +75,8 @@ impl Default for Settings {
 /// this must run inside a tokio runtime.
 pub async fn start(settings: Settings) -> Result<Arc<serve::Node>> {
     let Settings { models, listen, advertise, join, memory_mb, threads, select, network_key, identity,
-                   open, mdns, relay_server, behind_nat, peers_file, upload_kbps, engine, engine_names, trust_names } = settings;
+                   open, mdns, relay_server, behind_nat, peers_file, upload_kbps, engine, engine_names, trust_names, engine_private,
+                   peer_tools, tool_peers } = settings;
     // Letting strangers in must be said, not happen by forgetting the key.
     if network_key.is_none() && !open && !listen.starts_with("/ip4/127.") {
         bail!("--network-key is required when listening beyond 127.0.0.1 (make one with keygen), or --public");
@@ -79,6 +87,11 @@ pub async fn start(settings: Settings) -> Result<Arc<serve::Node>> {
     let selector = select.map(|d| select::Selector::open(&d)).transpose()?.map(Arc::new);
     let store = engine::Store::new(files, memory_mb, threads.unwrap_or(cores.min(4)));
     let keys = identity.map(|p| net::identity(&p.to_string_lossy())).transpose()?;
+    let mut seeds: std::collections::HashSet<_> =
+        join.iter().filter_map(|a| net::peer_of(a).ok()).map(|(_, peer)| peer).collect();
+    for id in tool_peers {
+        seeds.insert(id.parse().map_err(|_| anyhow::anyhow!("--tool-peer needs a peer ID, not {id:?}"))?);
+    }
     let mut started = net::start(net::Options {
         listen: Some(&listen), advertise: advertise.as_deref(), join: &join, secret: network_key, keys,
         mdns, nat: open, behind_nat, relay_server, peers_file,
@@ -93,8 +106,12 @@ pub async fn start(settings: Settings) -> Result<Arc<serve::Node>> {
                                       upload: (upload_kbps * 1024).into(),
                                       upload_next: std::time::Instant::now().into(),
                                       secrets: Default::default(),
-                                      other: engine.map(|url| Arc::new(other::Other::new(&url, engine_names))),
-                                      trust_names });
+                                      other: engine.map(|url| {
+                                          let other = other::Other::new(&url, engine_names);
+                                          engine_private.iter().for_each(|name| other.share(name, false));
+                                          Arc::new(other)
+                                      }),
+                                      trust_names, seeds, peer_tools });
     let announcer = node.clone();
     tokio::spawn(async move {
         // Soon after joining, when the first peers are known, then regularly.

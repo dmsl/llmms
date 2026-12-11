@@ -67,19 +67,26 @@ impl Node {
             let asked = other.clone();
             let _ = tokio::task::spawn_blocking(move || asked.refresh()).await;
             for (name, info, _) in other.offered(&self.net.me.to_string()) {
+                if !other.shared(&name) {
+                    self.net.unprovide(lookup::key(&name)).await;
+                    continue;
+                }
                 self.net.provide(lookup::key(&name)).await;
                 if let Some(id) = &info.catalog_id {
                     self.net.provide(lookup::key(id)).await;
                 }
-                catalog |= info.catalog_id.is_some();
+                catalog = true;
             }
         }
         for (name, file) in &files {
             // Passing the file on needs no memory for models.
-            if file.shared {
-                self.net.provide(share::key(&file.info.sha256)).await;
-            } else {
-                self.net.unprovide(share::key(&file.info.sha256)).await;
+            let files = std::iter::once(&file.info.sha256).chain(file.projector.as_ref().map(|p| &p.sha256));
+            for sha256 in files {
+                if file.shared {
+                    self.net.provide(share::key(sha256)).await;
+                } else {
+                    self.net.unprovide(share::key(sha256)).await;
+                }
             }
             if file.shared && self.store.memory_mb > 0 {
                 self.net.provide(lookup::key(name)).await;
@@ -87,7 +94,7 @@ impl Node {
                 if let Some(id) = &file.info.catalog_id {
                     self.net.provide(lookup::key(id)).await;
                 }
-                catalog |= file.info.catalog_id.is_some();
+                catalog = true;
             } else {
                 self.net.unprovide(lookup::key(name)).await;
             }
@@ -141,10 +148,13 @@ impl Node {
         let file = self.store.forget(name)?;
         self.net.unprovide(lookup::key(name)).await;
         self.net.unprovide(share::key(&file.info.sha256)).await;
+        if let Some(reader) = &file.projector {
+            self.net.unprovide(share::key(&reader.sha256)).await;
+        }
         self.announce().await;
         // The path the node was given, which may be a link: the link goes, not its target.
         std::fs::remove_file(&file.given).context("cannot delete the model file")?;
-        for extra in ["model.json", "rust-costs.json", "hashes.json"] {
+        for extra in ["model.json", "rust-costs.json", "hashes.json", "mmproj", "mmproj.hashes.json"] {
             let _ = std::fs::remove_file(file.given.with_extension(extra));
         }
         Ok(())
@@ -162,7 +172,8 @@ impl Node {
         let mut found: HashMap<(String, String), Remote> = HashMap::new();
         for reply in join_all(pings).await {
             let Ok(Reply::Pong(pong)) = reply else { continue };
-            for (name, info) in pong.models.into_iter().take(200) {
+            // Only files can be copied: a model of Ollama or vLLM is none.
+                for (name, info) in pong.models.into_iter().filter(|(_, i)| !i.whole).take(200) {
                 found.entry((name.clone(), info.sha256.clone()))
                     .or_insert(Remote { name, revision: info.revision, megabytes: info.megabytes, devices: 0,
                                         // strangers' labels count only if they say where the file is from (checked when asked)

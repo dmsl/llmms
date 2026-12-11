@@ -1,6 +1,7 @@
 // No console window on Windows in release builds.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod models;
 mod p2p;
 
 use agent_tools::{Approval, Workspace};
@@ -88,8 +89,11 @@ fn main() {
         .plugin(tauri_plugin_opener::init())
         .manage(Open::default())
         .manage(p2p::Running::default())
+        .manage(models::Downloads::default())
         .invoke_handler(tauri::generate_handler![
-            agent_open_folder, agent_close_folder, agent_info, agent_run, p2p::p2p_start, p2p::p2p_get, p2p::p2p_set
+            agent_open_folder, agent_close_folder, agent_info, agent_run, p2p::p2p_start, p2p::p2p_get, p2p::p2p_set,
+            models::my_models, models::network_models, models::search_models, models::model_files, models::download_model,
+            models::copy_model, models::stop_download, models::discard_download, models::share_model, models::remove_model
         ])
         .setup(|app| {
             let handle = app.handle().clone();

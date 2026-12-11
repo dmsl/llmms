@@ -28,6 +28,8 @@ const PER_PEER: u32 = 2;
 const LONGEST_WAIT: Duration = Duration::from_secs(45);
 /// A device is dropped after this many failed requests.
 const FAILURES: u32 = 3;
+/// Pieces asked of Hugging Face at once, when it is one of the sources.
+const HUB_AT_ONCE: u32 = 3;
 
 pub fn key(sha256: &str) -> String {
     format!("llmms/file/{sha256}")
@@ -55,7 +57,8 @@ fn piece_of(file: &mut fs::File, buffer: &mut Vec<u8>) -> Result<usize> {
 pub fn digests(path: &Path) -> Result<Digests> {
     let meta = fs::metadata(path)?;
     let modified = meta.modified()?.duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos() as u64);
-    let cache = path.with_extension("hashes.json");
+    // A model and its picture reader differ only in the ending: each has its own notes.
+    let cache = path.with_extension(if path.extension().is_some_and(|e| e == "mmproj") { "mmproj.hashes.json" } else { "hashes.json" });
     if let Some(known) = fs::read(&cache).ok().and_then(|b| serde_json::from_slice::<Digests>(&b).ok())
         && known.size == meta.len() && known.modified == modified
     {
@@ -81,6 +84,9 @@ pub struct Offer {
     pub pieces: Vec<String>,
     /// Which of them it has.
     pub have: Vec<bool>,
+    /// For a model that reads pictures: the checksum of its second file.
+    #[serde(default)]
+    pub projector: Option<String>,
 }
 
 /// A download under way, whose pieces others may already take.
@@ -100,6 +106,29 @@ pub struct Want {
     pub shared: bool,
     /// Where it is said to come from: written next to the unfinished file, for a later try.
     pub source: Option<String>,
+    /// What to call the file here, instead of what the others call it.
+    pub keep_as: Option<String>,
+    /// Hugging Face as one more source. It says what the file is; others give pieces of it.
+    pub hub: Option<FromHub>,
+    /// For a model that reads pictures: the second files accepted from others. Not given:
+    /// whichever they name.
+    pub readers: Option<Vec<String>>,
+}
+
+/// One file of a Hugging Face repository.
+#[derive(Clone)]
+pub struct FromHub {
+    pub hub: Arc<hub::Hub>,
+    pub repo: String,
+    pub name: String,
+    pub size: u64,
+}
+
+impl FromHub {
+    async fn piece(&self, index: usize) -> Result<Vec<u8>> {
+        let (from, at) = (self.clone(), index as u64 * PIECE);
+        tokio::task::spawn_blocking(move || from.hub.range(&from.repo, &from.name, at, PIECE.min(from.size - at))).await?
+    }
 }
 
 fn good_sha(sha256: &str) -> bool {
@@ -108,7 +137,7 @@ fn good_sha(sha256: &str) -> bool {
 
 /// A claim from another device is checked before anything is made of it.
 fn sane(offer: &Offer) -> bool {
-    hub::usable(&offer.file) && offer.size > 0 && offer.size <= LARGEST
+    (hub::usable(&offer.file) || hub::reader(&offer.file)) && offer.projector.as_deref().is_none_or(good_sha) && offer.size > 0 && offer.size <= LARGEST
         && offer.pieces.len() as u64 == offer.size.div_ceil(PIECE) && offer.have.len() == offer.pieces.len()
         && offer.pieces.iter().all(|p| good_sha(p))
 }
@@ -120,12 +149,23 @@ impl Node {
         if let Some((_, f)) = self.store.files().into_iter().find(|(_, f)| f.info.sha256 == sha256 && (f.shared || mine)) {
             let file = f.given.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
             let have = vec![true; f.pieces.len()];
-            return Ok((f.path, Offer { file, size: f.size, pieces: f.pieces.to_vec(), have }));
+            let projector = f.projector.map(|p| p.sha256.clone());
+            return Ok((f.path, Offer { file, size: f.size, pieces: f.pieces.to_vec(), have, projector }));
+        }
+        let reader = self.store.files().into_iter()
+            .find(|(_, f)| f.projector.as_ref().is_some_and(|p| p.sha256 == sha256) && (f.shared || mine));
+        if let Some((_, f)) = reader
+            && let Some(known) = f.projector
+        {
+            let path = crate::engine::projector(&f.given);
+            let file = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            let have = vec![true; known.pieces.len()];
+            return Ok((path, Offer { file, size: known.size, pieces: known.pieces.clone(), have, projector: None }));
         }
         let fetching = self.fetching.lock().expect("fetching").get(sha256).cloned();
         let f = fetching.filter(|f| f.shared || mine).context("that file is not offered here")?;
         let have = f.have.lock().expect("have").clone();
-        Ok((f.path.clone(), Offer { file: f.file.clone(), size: f.size, pieces: f.pieces.clone(), have }))
+        Ok((f.path.clone(), Offer { file: f.file.clone(), size: f.size, pieces: f.pieces.clone(), have, projector: None }))
     }
 
     pub(crate) fn offer(&self, from: PeerId, sha256: &str) -> Result<Offer> {
@@ -193,6 +233,9 @@ impl Node {
             bail!("this file is already here");
         }
         let mut holders = self.holders(sha256).await;
+        if let Some(from) = &want.hub {
+            holders.retain(|(_, o)| o.size == from.size);
+        }
         // The description of the file most devices agree on.
         let mut votes: HashMap<(&str, u64, &[String]), usize> = HashMap::new();
         for (_, o) in &holders {
@@ -201,6 +244,32 @@ impl Node {
         let (file, size, pieces) = votes.into_iter().max_by_key(|v| v.1)
             .map(|((f, s, p), _)| (f.to_string(), s, p.to_vec()))
             .context("no device offers that file")?;
+        let file = match &want.keep_as {
+            Some(name) => name.clone(),
+            None if hub::usable(&file) => file,
+            None => bail!("that is not a model file"),
+        };
+        // Hugging Face gives no checksums of pieces: they come from the others, so one piece
+        // is compared first. (The whole file is checked at the end in any case.)
+        if let Some(from) = &want.hub {
+            let i = rand::random::<u32>() as usize % pieces.len();
+            if from.piece(i).await.is_ok_and(|bytes| hex(&Sha256::digest(&bytes)) != pieces[i]) {
+                bail!("the other devices' list of pieces is wrong");
+            }
+        }
+        // A model that reads pictures is never here without its second file.
+        let reader = holders.iter().find_map(|(_, o)| o.projector.clone()).filter(|_| want.hub.is_none());
+        if let Some(sha256) = reader {
+            if want.readers.as_ref().is_some_and(|known| !known.contains(&sha256)) {
+                bail!("the others' picture reader for this model is not one Hugging Face lists");
+            }
+            let kept = crate::engine::projector(&folder.join(&file));
+            if !kept.exists() {
+                let keep_as = kept.file_name().map(|n| n.to_string_lossy().into_owned());
+                let second = Want { sha256, shared: want.shared, source: want.source.clone(), keep_as, hub: None, readers: None };
+                Box::pin(self.fetch_file(&second, folder, stop, &|_, _, _| {})).await?;
+            }
+        }
         let name = file.trim_end_matches(".gguf").to_lowercase();
         let done = folder.join(&file);
         if done.exists() || self.store.file(&name).is_some() {
@@ -240,28 +309,41 @@ impl Node {
         let mut got: u64 = fetching.have.lock().expect("have").iter().enumerate().filter(|h| *h.1).map(|h| length(h.0)).sum();
         let mut waiting: Vec<usize> = (0..pieces.len()).filter(|&i| !fetching.have.lock().expect("have")[i]).collect();
         waiting.sort_by_cached_key(|_| rand::random::<u64>()); // devices downloading together get different pieces
-        let mut banned: HashSet<PeerId> = HashSet::new();
-        let mut failures: HashMap<PeerId, u32> = HashMap::new();
-        let mut busy: HashMap<PeerId, u32> = HashMap::new();
+        // A source is a device, or (none) Hugging Face.
+        let mut banned: HashSet<Option<PeerId>> = HashSet::new();
+        let mut failures: HashMap<Option<PeerId>, u32> = HashMap::new();
+        let mut busy: HashMap<Option<PeerId>, u32> = HashMap::new();
         let mut asked = FuturesUnordered::new();
         let mut dry = 0; // rounds in a row without anyone to ask
         while !waiting.is_empty() || !asked.is_empty() {
             if stop.load(Ordering::Relaxed) {
                 bail!("stopped");
             }
-            holders.retain(|(id, o)| !banned.contains(id) && o.pieces == pieces && o.size == size);
+            holders.retain(|(id, o)| !banned.contains(&Some(*id)) && o.pieces == pieces && o.size == size);
             while asked.len() < AT_ONCE {
                 let choice = waiting.iter().enumerate().find_map(|(at, &i)| {
+                    let under_way = |source: &Option<PeerId>| busy.get(source).copied().unwrap_or(0);
+                    let hub = want.hub.is_some() && !banned.contains(&None) && under_way(&None) < HUB_AT_ONCE;
                     holders.iter()
-                        .filter(|(id, o)| o.have[i] && busy.get(id).copied().unwrap_or(0) < PER_PEER)
-                        .min_by_key(|(id, _)| (busy.get(id).copied().unwrap_or(0), rand::random::<u64>()))
-                        .map(|(id, _)| (at, i, *id))
+                        .filter(|(id, o)| o.have[i] && under_way(&Some(*id)) < PER_PEER)
+                        .map(|(id, _)| Some(*id))
+                        .chain(hub.then_some(None))
+                        .min_by_key(|source| (under_way(source), rand::random::<u64>()))
+                        .map(|source| (at, i, source))
                 });
                 let Some((at, i, peer)) = choice else { break };
                 waiting.swap_remove(at);
                 *busy.entry(peer).or_default() += 1;
                 let request = Request::Chunk { sha256: sha256.to_string(), index: i as u32 };
-                asked.push(async move { (i, peer, self.call(peer, None, request).await) });
+                let from = want.hub.clone();
+                asked.push(async move {
+                    let reply = match (peer, from) {
+                        (Some(peer), _) => self.call(peer, None, request).await,
+                        (None, Some(from)) => from.piece(i).await.map(|bytes| Reply::Chunk(bytes.into())),
+                        (None, None) => Err(anyhow::anyhow!("no such source")),
+                    };
+                    (i, peer, reply)
+                });
             }
             // Wake up now and then, so that "stop" is noticed while pieces are on their way.
             let next = tokio::select! {
@@ -292,6 +374,8 @@ impl Node {
                     waiting.push(i);
                     tokio::time::sleep(Duration::from_secs(1)).await;
                 }
+                // Hugging Face and the list disagree: the list is not to be trusted.
+                Ok(Reply::Chunk(_)) if peer.is_none() => bail!("the other devices' list of pieces is wrong"),
                 Ok(Reply::Chunk(_)) => {
                     banned.insert(peer); // sent something else than it described
                     waiting.push(i);
@@ -307,7 +391,8 @@ impl Node {
                 }
             }
             // Devices that were downloading too may have more by now.
-            if !waiting.is_empty() && asked.is_empty() && !holders.iter().any(|(_, o)| waiting.iter().any(|&i| o.have[i])) {
+            if !waiting.is_empty() && asked.is_empty() && (want.hub.is_none() || banned.contains(&None))
+                && !holders.iter().any(|(_, o)| waiting.iter().any(|&i| o.have[i])) {
                 dry += 1;
                 if dry > 5 {
                     bail!("no device has the rest of the file right now");
@@ -333,6 +418,52 @@ impl Node {
         fs::rename(&part, &done)?;
         let _ = fs::remove_file(&note);
         Ok(done)
+    }
+
+    /// A file from Hugging Face, with `peers` taking pieces from other devices as well. When
+    /// that does not work, Hugging Face alone.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn download(self: &Arc<Self>, hub: Arc<hub::Hub>, repo: &str, file: &hub::File, folder: &Path, peers: bool,
+                          shared: bool, stop: &AtomicBool, progress: &(dyn Fn(u64, u64, usize) + Sync)) -> Result<PathBuf> {
+        let done = folder.join(&file.name);
+        if peers && hub::usable(&file.name) && !done.exists() {
+            let wanted = |file: &hub::File, keep_as: &str| Want {
+                readers: None,
+                sha256: file.sha256.clone(), shared, source: Some(repo.to_string()), keep_as: Some(keep_as.to_string()),
+                hub: Some(FromHub { hub: hub.clone(), repo: repo.to_string(), name: file.name.clone(), size: file.size }),
+            };
+            // The picture reader first, so that the model is never here without it. If this
+            // does not work, the plain download below fetches it.
+            if let Some(reader) = tokio::task::block_in_place(|| hub.projector(repo, &file.name))? {
+                let kept = crate::engine::projector(&done);
+                if let Some(keep_as) = kept.file_name().and_then(|n| n.to_str()).filter(|_| !kept.exists()) {
+                    if self.fetch_file(&wanted(&reader, keep_as), folder, stop, &|_, _, _| {}).await.is_err() {
+                        discard_pieces(folder, keep_as);
+                    }
+                }
+            }
+            match self.fetch_file(&wanted(file, &file.name), folder, stop, progress).await {
+                Ok(path) => {
+                    let _ = fs::remove_file(folder.join(format!("{}.part", file.name))); // of an earlier try
+                    return Ok(path);
+                }
+                Err(error) if stop.load(Ordering::Relaxed) => return Err(error),
+                Err(error) => {
+                    eprintln!("not from other devices ({error:#}): from Hugging Face alone");
+                    discard_pieces(folder, &file.name);
+                }
+            }
+        }
+        let path = tokio::task::block_in_place(|| hub.download(repo, file, folder, stop, &|have| progress(have, file.size, 0)))?;
+        discard_pieces(folder, &file.name);
+        Ok(path)
+    }
+}
+
+/// What an attempt with other devices left behind.
+fn discard_pieces(folder: &Path, file: &str) {
+    for left in ["pieces", "pieces.json"] {
+        let _ = fs::remove_file(folder.join(format!("{file}.{left}")));
     }
 }
 

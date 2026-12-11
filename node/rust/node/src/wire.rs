@@ -16,11 +16,33 @@ pub struct Hop {
 }
 
 /// One turn of a conversation.
-#[derive(Serialize, Deserialize, Debug, Clone)]
+#[derive(Serialize, Deserialize, Debug, Clone, Default)]
 pub struct Message {
-    /// "system", "user" or "assistant".
+    /// "system", "user", "assistant" or "tool".
     pub role: String,
     pub content: String,
+    /// Pictures of this turn, each a "data:image/...;base64," address.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub images: Vec<String>,
+    /// The tools the model asked for in this turn, as JSON.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_calls: Option<String>,
+    /// With role "tool": which call this is the result of.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_call_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+}
+
+/// What a model can take besides text. Nodes of an older version send none of this and are
+/// only ever sent plain conversations.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, Default)]
+pub struct Abilities {
+    pub tools: bool,
+    pub vision: bool,
+    pub thinking: bool,
+    /// Tokens of prompt and answer together.
+    pub context: u32,
 }
 
 /// How the next word is picked. Without it the most likely word is taken.
@@ -33,13 +55,17 @@ pub struct Sampling {
     pub seed: u32,
 }
 
+/// `max_tokens` when the asker set none.
+pub const NO_LIMIT: usize = usize::MAX;
+
 /// Most words guessed ahead in one trip.
 pub const GUESSES: usize = 8;
 
 #[derive(Serialize, Deserialize, Debug)]
 pub enum Request {
     /// `keep` lists parts that must not be unloaded to make room.
-    Load { model: String, start: u32, end: u32, keep: Vec<(String, u32, u32)> },
+    /// `context`: tokens the part must hold (0: as many as this node can).
+    Load { model: String, start: u32, end: u32, keep: Vec<(String, u32, u32)>, #[serde(default)] context: u32 },
     Unload { model: String, start: u32, end: u32 },
     /// What do you offer and hold right now?
     Ping,
@@ -52,6 +78,8 @@ pub enum Request {
         #[serde(default)] sampling: Option<Sampling>,
         /// Words to guess ahead (0: off). Only used without sampling.
         #[serde(default)] guess: usize,
+        #[serde(default)] tools: Option<String>,
+        #[serde(default)] think: Option<bool>,
     },
     /// Sent to the first peer of the route, which tokenizes and drives it.
     /// The asker picks `session`, so that it can free it if the first peer dies.
@@ -63,9 +91,15 @@ pub enum Request {
         #[serde(default)] done: Vec<i32>,
         /// The asking peer, which is sent the words as they are written; empty for none.
         #[serde(default)] from: String,
+        /// Tools the model may call, as JSON. Only sent to a model that can.
+        #[serde(default)] tools: Option<String>,
+        /// Thinking on or off; none: the model's own way.
+        #[serde(default)] think: Option<bool>,
+        /// Tokens every part of the route can hold (0: the small default).
+        #[serde(default)] context: u32,
     },
     /// New words of an answer, from the writing peer to the asking one.
-    Piece { session: u64, tokens: Vec<i32>, text: String },
+    Piece { session: u64, tokens: Vec<i32>, text: String, #[serde(default)] reasoning: String },
     /// The asker no longer wants the answer: stop writing it.
     Cancel { session: u64 },
     /// One step. `route` starts with the receiving peer: the route travels with the request.
@@ -75,7 +109,12 @@ pub enum Request {
           route: Vec<Hop>,
           /// With `step`: `tokens` are the next word and guesses after it, checked in one go.
           #[serde(default)] verify: bool,
-          #[serde(default)] sampling: Option<Sampling> },
+          #[serde(default)] sampling: Option<Sampling>,
+          /// Where each token of a picture sits. Empty for text.
+          #[serde(default, skip_serializing_if = "Vec::is_empty")] positions: Vec<i32>,
+          /// With the last piece of a picture: where the next token goes. Not the number of
+          /// tokens read, for models that place a picture's tokens in two dimensions.
+          #[serde(default, skip_serializing_if = "Option::is_none")] then: Option<u64> },
     /// Do you have (part of) the model file with this checksum?
     Offer { sha256: String },
     /// One piece of that file.
@@ -109,6 +148,12 @@ pub struct ModelInfo {
     /// Cannot be split: the peer runs it whole or not at all (another engine serves it).
     #[serde(default)]
     pub whole: bool,
+    #[serde(default)]
+    pub abilities: Option<Abilities>,
+    /// The context the model itself was made for. 0: a node that holds only the small
+    /// default (an older version, or another engine's model).
+    #[serde(default)]
+    pub native_context: u32,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
@@ -136,6 +181,9 @@ pub struct Held {
     pub megabytes: u64,
     pub ready: bool,
     pub busy: bool,
+    /// Tokens this part can hold (0: the small default).
+    #[serde(default)]
+    pub context: u32,
 }
 
 #[derive(Serialize, Deserialize, Debug)]
@@ -151,6 +199,15 @@ pub struct Answer {
     /// Words guessed ahead, and how many of those guesses were right.
     pub guessed: usize,
     pub guessed_right: usize,
+    /// What the model thought before answering, kept apart from the answer.
+    #[serde(default)]
+    pub reasoning: String,
+    /// The tools the model asks to be run, as a JSON list.
+    #[serde(default)]
+    pub tool_calls: Option<String>,
+    /// Tokens written, when the engine counts them (then `tokens` is empty).
+    #[serde(default)]
+    pub completion_tokens: usize,
 }
 
 /// An answer found through Lookup, with what it took.
@@ -167,7 +224,7 @@ pub struct Found {
 }
 
 /// What Select saw and chose.
-#[derive(Serialize, Deserialize, Debug)]
+#[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct Selection {
     pub needs: Vec<(String, f64)>,
     /// (file name, final score, capability match, coverage), best first.

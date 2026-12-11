@@ -31,18 +31,26 @@ pub struct Config {
     pub trust_names: bool,
     /// Addresses of public nodes, one per line.
     pub bootstrap: String,
+    /// Models of the engine that are not offered to others.
+    pub engine_private: Vec<String>,
 }
 
 impl Default for Config {
     fn default() -> Self {
         Config { mode: String::new(), memory_mb: 2000, models: String::new(), engine: String::new(),
-                 engine_names: String::new(), trust_names: false, bootstrap: String::new() }
+                 engine_names: String::new(), trust_names: false, bootstrap: String::new(), engine_private: Vec::new() }
     }
 }
 
-/// The address of the node's API once it runs.
+/// The node, its API's address and its model folder, once it runs.
 #[derive(Default)]
-pub struct Running(tokio::sync::Mutex<Option<String>>);
+pub struct Running(tokio::sync::Mutex<Option<(String, std::sync::Arc<llmms_node::serve::Node>, PathBuf)>>);
+
+impl Running {
+    pub async fn node(&self) -> Option<(std::sync::Arc<llmms_node::serve::Node>, PathBuf)> {
+        self.0.lock().await.as_ref().map(|(_, node, models)| (node.clone(), models.clone()))
+    }
+}
 
 fn folder(app: &AppHandle) -> Result<PathBuf, String> {
     let folder = app.path().app_data_dir().map_err(|e| e.to_string())?.join("p2p");
@@ -106,6 +114,7 @@ fn settings(folder: &Path, config: &Config) -> Result<Settings, String> {
         identity: Some(folder.join("identity")),
         engine: Some(config.engine.trim().to_string()).filter(|e| !e.is_empty()),
         trust_names: config.trust_names,
+        engine_private: config.engine_private.clone(),
         upload_kbps: 4096,
         ..Default::default()
     };
@@ -154,11 +163,24 @@ pub async fn p2p_start(app: AppHandle, running: State<'_, Running>) -> Result<Va
     if url.is_none() {
         let engine = shipped("LLMMS_ENGINE", "lib").ok_or("the engine folder is missing")?;
         llmms_node::load_engine(&engine.display().to_string()).map_err(|e| format!("engine: {e:#}"))?;
-        let node = llmms_node::start(settings(&folder, &config)?).await.map_err(|e| format!("{e:#}"))?;
-        let bound = api::start(node, "127.0.0.1:0", Some(PAGE)).await.map_err(|e| format!("{e:#}"))?;
-        *url = Some(format!("http://{bound}"));
+        let settings = settings(&folder, &config)?;
+        let models = settings.models.clone().ok_or("there is no model folder")?;
+        let node = llmms_node::start(settings).await.map_err(|e| format!("{e:#}"))?;
+        let bound = api::start(node.clone(), "127.0.0.1:0", Some(PAGE)).await.map_err(|e| format!("{e:#}"))?;
+        *url = Some((format!("http://{bound}"), node, models));
     }
-    Ok(json!({"url": url.clone(), "mode": config.mode}))
+    Ok(json!({"url": url.as_ref().map(|u| u.0.clone()), "mode": config.mode}))
+}
+
+/// Remember which of the engine's models are kept to ourselves.
+pub fn keep_private(app: &AppHandle, name: &str, shared: bool) -> Result<(), String> {
+    let folder = folder(app)?;
+    let mut config = read(&folder);
+    config.engine_private.retain(|n| n != name);
+    if !shared {
+        config.engine_private.push(name.to_string());
+    }
+    write(&folder, &config)
 }
 
 #[tauri::command]
@@ -173,6 +195,9 @@ pub fn p2p_set(app: AppHandle, config: Config) -> Result<(), String> {
     if !["", "network", "local"].contains(&config.mode.as_str()) {
         return Err("unknown mode".into());
     }
-    write(&folder(&app)?, &config)?;
+    let folder = folder(&app)?;
+    let mut config = config;
+    config.engine_private = read(&folder).engine_private;
+    write(&folder, &config)?;
     app.restart();
 }

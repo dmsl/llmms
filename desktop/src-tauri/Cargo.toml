@@ -19,6 +19,7 @@ llmms-node = { path = "../../node/rust/node" }
 serde = { version = "1", features = ["derive"] }
 tokio = { version = "1", features = ["sync"] }
 rand = "0.8"
+anyhow = "1"
 
 [profile.release]
 codegen-units = 1

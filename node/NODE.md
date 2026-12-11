@@ -54,6 +54,29 @@ eligible evidence for any capability, so Select could never return them.
 - Test: `/data/ade3-cache/lookup-check/together.py`. Unit 5, `test_lookup` 23, `test_delay` 15,
   `sim` 240/240. Before: `backups/lookup-before-same-plan-2026-12-02/`.
 
+## Windows first run and Models window (2 Dec 2026)
+- Author built on Windows (after the script learned to add the Windows SDK) and joined chatucy.
+- Windows bug fixed: `hub.rs` resized a file opened append-only ("Access is denied").
+- ChatUCY app has a Models window (`frontend/js/p2p-models.js`, `src-tauri/src/models.rs`), per-model
+  sharing for files and for Ollama/vLLM models (`--private NAME`, `engine_private`); the page looks
+  again after joining and never keeps an old network model list.
+- Checked: unit 6, `test_models` 29, `chatucy-build/test_models_ui.py` 7, Windows compile check.
+
+## LIVE on chatucy (2 Dec 2026)
+- Installed by the author; joined from this machine through Apache on 443 (secure WebSocket),
+  relayed address obtained, 9 Ollama models listed, `llama3.2:1b` answered by name (11 s, first
+  load), `auto` chose `stablelm2:1.6b` and answered (3 s). Needed `--trust-names` on the asker.
+- Bootstrap line: `/dns4/chatucy.cs.ucy.ac.cy/tcp/443/x-parity-wss/%2Fllmms-p2p/p2p/12D3KooWPXVKkqrwJuJpBpC7qGu3TgwymVHNvaBq1cTUXHq8otje`
+- Not yet: web page files on the server, Windows build, a split model across real machines.
+
+## chatucy's processor (2 Dec 2026)
+- chatucy is a KVM guest with "QEMU Virtual CPU": no AVX at all; Skippy's ready engine crashed with
+  SIGILL in libggml-cpu. The author will not change the VM.
+- `build-linux.sh` then builds llama.cpp (pin) + all 113 Skippy patches (top level, then the
+  model_support and generated series) with AVX/AVX2/FMA/BMI2/F16C/SSE4.2 off.
+- Checked here with PLAIN_ENGINE=1: no AVX-family instructions, same Select top choices (0.035 s vs
+  0.009 s), split = whole. Not yet run on chatucy.
+
 ## Through a web server (2 Dec 2026)
 - The author can never open ports on chatucy. WebSocket (+ DNS) transport added; the node listens on
   127.0.0.1 and advertises `/dns4/chatucy.cs.ucy.ac.cy/tcp/443/x-parity-wss/%2Fllmms-p2p`. Open-network
@@ -368,3 +391,56 @@ passed; `unit.sh`: 2 passed. App screens for Hugging Face were tested against th
 
 `meeting-point.sh PUBLIC_IP` (in the package) installs the meeting point as a systemd service.
 Files written with ROOT= and the command run on loopback; never run on a real server.
+
+## Full chat through engine models (10 Dec 2026)
+Whole models of Ollama or vLLM only. Split models stay text only with a context of 1024.
+- Request: OpenAI format with `tools`, `tool` role, `tool_calls`, pictures as `data:image/` URLs (up
+  to 48 MB a request; web addresses are refused). Thinking: `think: true|false`, or
+  `reasoning_effort` (`"none"` is off).
+- Reply: `delta.content`, `delta.reasoning`, `delta.tool_calls` (whole, before the last event),
+  `finish_reason: "tool_calls"`, `usage`. With `auto`, the first event is
+  `{"llmms": {"selection": ...}}` with an empty delta, so later failures arrive as an `error` event.
+- `/v1/models`: every offered model; `capabilities` (`tools`, `vision`, `thinking`) and
+  `context_length` only when the engine reports them (Ollama: the context of a model it has loaded,
+  or its `num_ctx`). vLLM models count as text only.
+- No `max_tokens` means no limit (old peers get 256; split models fill their context).
+- Auto picks only models that can take the pictures or tools. If benchmarks judge none of those,
+  it takes one anyway.
+- Tool calls are taken only from this node, a private network, or `--join` peers; `--peer-tools`
+  takes them from anyone. Pictures, documents and tool results go to the peer that answers.
+- Older nodes are only sent plain conversations (they report no abilities).
+- Not done: tools and pictures on split models (Skippy has `apply_chat_template_json`,
+  `parse_chat_response_json` and `media.rs`; `hub.rs` still skips `mmproj` files).
+- Checked: `test_chat.py` (stand-in for Ollama, two nodes), `test_api.py`, unit 7. Not tried with a
+  real Ollama, from the web page, or across two machines.
+
+## Tools, pictures and context in the node's own engine (10 Dec 2026)
+
+Whole and split models. The first part of a route makes the prompt and reads the answer.
+
+- **Context**: each model's own (`.context_length` in the GGUF), no fixed cap. The asker picks
+  the largest the devices' memory can hold, passes it in `Load` and `Generate`, and reuses
+  loaded parts while they leave room (twice the conversation, at least 2048). `CTX` = 1024 is
+  now only the smallest level and what older nodes have.
+- **Tools, thinking**: Skippy's `apply_chat_template_json` and `parse_chat_response_json`.
+  Abilities come from the model's chat template.
+- **Pictures**: `<model>.mmproj` next to the model file (the downloader fetches it). Only the
+  first part needs it. `prefill_media_frame` there, `prefill_chunk_frame_with_positions` on
+  later parts; the last piece also carries the next position (`then`), without which Qwen-VL
+  gave different words split than whole. No word guessing in answers about pictures. Older
+  nodes are kept out of picture routes. Projectors are not passed between peers.
+- **Trust**: tool calls are taken from any peer by default (user's choice, 10 Dec 2026).
+  `--no-peer-tools` limits them to our own node, a private network, `--join` peers and
+  `--tool-peer ID`. The meeting point's address is not secret (bootstrap.txt, open Apache
+  path); only a network key would close the network.
+- Test: `rust/node/test_own.py` (needs the models named at its top).
+- Not done: two real machines, the web page itself, GPU.
+
+## Downloading from Hugging Face and devices at once (10 Dec 2026)
+- Models window, "Find and download": tick "Also fetch from devices of the network that have
+  the same file" (on by default). Command line: `--fetch-both OWNER/REPO/FILE`.
+- Hugging Face gives the file's checksum and size and is one more source (3 pieces at once).
+  Piece checksums come from devices; one piece is compared with Hugging Face first, and the
+  whole file is checked at the end. If this fails, or nobody else has it, Hugging Face alone.
+- A vision model copied from devices now brings its `.mmproj`; for a model verified on
+  Hugging Face only a picture reader listed there is taken.

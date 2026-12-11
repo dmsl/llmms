@@ -56,6 +56,13 @@ try:
           and 'catalog_id' not in json.loads((folder / f'Pirate-{fake_hub.NAME}').with_suffix('.model.json').read_text()), out[-400:])
     clean()
 
+    code, out = get('seeing' + OWNER)
+    reader = saved.with_suffix('.mmproj')
+    check('a model that reads pictures comes with its second file', code == 0 and reader.is_file()
+          and reader.read_bytes() == fake_hub.DATA, out[-400:])
+    reader.unlink(missing_ok=True)
+    clean()
+
     code, out = get('broken' + OWNER)
     part = folder / (fake_hub.NAME + '.part')
     have = part.stat().st_size if part.exists() else 0

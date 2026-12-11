@@ -1,16 +1,68 @@
-# Builds the LLM-MS+ node and the ChatUCY app on Windows. Run it in
-# "x64 Native Tools Command Prompt for VS 2022" -> powershell, from the unpacked bundle:
+# Builds the LLM-MS+ node and the ChatUCY app on Windows. From the unpacked folder, in a normal
+# PowerShell:
 #     powershell -ExecutionPolicy Bypass -File build-windows.ps1
-# Needs: Rust (https://rustup.rs, MSVC toolchain) and the Visual Studio Build Tools with
-# "Desktop development with C++". The app also needs WebView2 (part of Windows 11).
+# What is missing is installed with winget (part of Windows 10/11): Rust, and the Visual Studio
+# Build Tools with "Desktop development with C++" (several GB; Windows asks for permission).
+# The app also needs WebView2, which Windows 11 has.
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
 $llmms = Join-Path $root 'node'
 $out = Join-Path $root 'dist'
-foreach ($tool in 'cargo', 'cl', 'lib', 'dumpbin', 'tar') {
-    if (-not (Get-Command $tool -ErrorAction SilentlyContinue)) { throw "'$tool' not found. Use the x64 Native Tools Command Prompt and install Rust." }
-}
 function Check($what) { if ($LASTEXITCODE -ne 0) { throw "$what failed" } }
+
+# 0. The tools. Nothing is installed that is already there.
+function Install($id, $extra) {
+    if (-not (Get-Command winget -ErrorAction SilentlyContinue)) {
+        throw "winget is not available. Install '$id' by hand (see README.md), then run this again."
+    }
+    Write-Host "installing $id ..."
+    $arguments = @('install', '--id', $id, '-e', '--source', 'winget', '--accept-package-agreements', '--accept-source-agreements')
+    if ($extra) { $arguments += @('--override', $extra) }
+    & winget @arguments
+    Check "installing $id"
+}
+$cargoBin = Join-Path $env:USERPROFILE '.cargo\bin'
+$env:Path = "$cargoBin;$env:Path"
+if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) { Install 'Rustlang.Rustup' }
+if (Get-Command rustup -ErrorAction SilentlyContinue) { rustup default stable-msvc; Check 'setting up Rust' }
+
+$vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+function FindCpp {
+    if (Test-Path $vswhere) {
+        & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+    }
+}
+$vs = FindCpp
+if (-not $vs) {
+    Install 'Microsoft.VisualStudio.2022.BuildTools' '--wait --passive --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended'
+    $vs = FindCpp
+}
+if (-not $vs) {
+    throw 'The C++ tools are not there. Open "Visual Studio Installer", add "Desktop development with C++", run this again.'
+}
+# Take the compiler's settings into this window, so that any PowerShell will do.
+function LoadVs {
+    $vcvars = Join-Path $vs 'VC\Auxiliary\Build\vcvars64.bat'
+    cmd /c "`"$vcvars`" > nul && set" | ForEach-Object {
+        if ($_ -match '^([^=]+)=(.*)$') { Set-Item -Path "env:$($Matches[1])" -Value $Matches[2] }
+    }
+}
+# The Windows SDK brings the basic headers (stdlib.h). The compiler can be there without it.
+function HasSdk { @($env:INCLUDE -split ';' | Where-Object { $_ -and (Test-Path (Join-Path $_ 'stdlib.h')) }).Count -gt 0 }
+if (-not (Get-Command cl -ErrorAction SilentlyContinue) -or -not (HasSdk)) { LoadVs }
+if (-not (HasSdk)) {
+    Write-Host 'adding the Windows SDK (Windows asks for permission) ...'
+    $setup = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\setup.exe'
+    $arguments = "modify --installPath `"$vs`" --add Microsoft.VisualStudio.Component.Windows11SDK.22621 --passive --norestart"
+    Start-Process -FilePath $setup -ArgumentList $arguments -Verb RunAs -Wait
+    LoadVs
+}
+if (-not (HasSdk)) {
+    throw 'The Windows SDK is still missing. Open "Visual Studio Installer", press Modify, tick "Desktop development with C++" (with a Windows 11 SDK), then run this again.'
+}
+foreach ($tool in 'cargo', 'cl', 'lib', 'dumpbin', 'tar') {
+    if (-not (Get-Command $tool -ErrorAction SilentlyContinue)) { throw "'$tool' was not found. Restart the computer and run this again." }
+}
 
 # 1. The engine, as published for Skippy v0.80.0 (the same version as on Linux).
 $engine = Join-Path $root 'engine'
