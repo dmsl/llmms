@@ -29,11 +29,14 @@ from pydantic import BaseModel, Field
 from kademlia.network import Server
 from kademlia.node import Node as Contact
 from kademlia.protocol import KademliaProtocol
+from kademlia.routing import KBucket, RoutingTable
 
 HERE = Path(__file__).resolve().parent
 HTTP_BASE, DHT_BASE, MAX_PEERS = 8080, 8468, 100     # peer n: HTTP 8080+n, UDP 8468+n
 TTL, REFRESH = 180, 45
-KSIZE, ALPHA = 4, 3
+KSIZE, ALPHA = 2, 1           # replicas of a record; peers asked per round, so a round is one hop
+BUCKET = 1                  # contacts kept per distance range: few neighbours, so a search takes several rounds
+RANGES = 7                  # parts of the ID space a joining peer searches: enough for 100 peers
 ATTEMPTS = 3                                          # holders of one model to try
 IN_TOKENS, OUT_TOKENS = 256, 256                      # longest call a placement is planned for
 STATES = ('READY', 'SEEDER', 'BUSY')
@@ -62,7 +65,39 @@ def contact_with(router, node_id):
     return next((c for bucket in router.buckets for c in bucket.get_nodes() if c.id == node_id), None)
 
 
+class NeighbourTable(RoutingTable):
+    """A small routing table: BUCKET contacts per distance range, and only the range holding the
+    peer's own ID is split. Records still go to the KSIZE closest peers."""
+    def flush(self):
+        self.buckets = [KBucket(0, 2 ** 160, BUCKET)]
+        self.met = set()
+
+    def is_new_node(self, node):          # one there was no room for is not new the next time
+        return node.id not in self.met
+
+    def add_contact(self, node):
+        self.met.add(node.id)
+        index = self.get_bucket_for(node)
+        bucket = self.buckets[index]
+        if not bucket.add_node(node) and bucket.has_in_range(self.node):
+            self.split_bucket(index)
+            self.add_contact(node)
+
+    def remove_contact(self, node):
+        self.met.discard(node.id)
+        super().remove_contact(node)
+
+    def find_neighbors(self, node, k=None, exclude=None):
+        near = (c for bucket in self.buckets for c in bucket.get_nodes()
+                if c.id != node.id and not (exclude and c.same_home_as(exclude)))
+        return sorted(near, key=node.distance_to)[:k or self.ksize]
+
+
 class ProviderProtocol(KademliaProtocol):
+    def __init__(self, source_node, storage, ksize):
+        super().__init__(source_node, storage, ksize)
+        self.router = NeighbourTable(self, ksize, source_node)
+
     def rpc_find_node(self, sender, nodeid, key):
         # The library leaves the target itself out of the answer; a search for a peer needs it.
         found = super().rpc_find_node(sender, nodeid, key)
@@ -70,6 +105,12 @@ class ProviderProtocol(KademliaProtocol):
         if wanted and key != nodeid:
             found = [tuple(wanted), *found][:self.router.ksize]
         return found
+
+    def rpc_find_value(self, sender, nodeid, key):
+        # Only expired records left is the same as none: point closer, or the search ends here.
+        if merge(self.storage.get(key), None) == '{}':
+            return self.rpc_find_node(sender, nodeid, key)
+        return super().rpc_find_value(sender, nodeid, key)
 
     def rpc_store(self, sender, nodeid, key, value):
         return super().rpc_store(sender, nodeid, key, merge(self.storage.get(key), value))
@@ -304,6 +345,23 @@ class Peer:
                 break
         return closest(), rounds
 
+    async def rejoin(self):
+        """Forget every neighbour and join again from one known address, as a new peer does."""
+        seed = 1 if self.number != 1 else 2
+        self.dht.protocol.router.flush()
+        known = Contact(sha1(f'llmms-peer-{seed}'), '127.0.0.1', DHT_BASE + seed)
+        await self.dht.protocol.call_find_node(known, Contact(self.id))
+        return {'seed': seed, 'rounds': await self.learn(), 'ranges': RANGES}
+
+    async def learn(self):
+        """Kademlia's join: search for itself, which finds the neighbours, then once in each farther
+        part of the ID space. Returns the rounds of the first search."""
+        _, rounds = await self.lookup(self.id)
+        own = int.from_bytes(self.id, 'big')
+        for bit in range(RANGES):
+            await self.lookup((own ^ 1 << 159 - bit).to_bytes(20, 'big'))
+        return rounds
+
     async def providers(self, key):
         """FIND_VALUE: who provides the model with this key."""
         goal, protocol = Contact(key), self.dht.protocol
@@ -316,12 +374,7 @@ class Peer:
         merged = None
         for _, records in got:
             merged = merge(merged, json.dumps(records))
-        records = json.loads(merged or '{}')
-        if records:                     # cache it on the closest peer asked that did not have it
-            missed = {s['peer'] for step in rounds for s in step if s['answered'] and 'value' not in s}
-            without = [c for c in protocol.router.find_neighbors(goal, k=MAX_PEERS) if self.number_of(c) in missed]
-            if without:
-                self.later(protocol.call_store(min(without, key=goal.distance_to), key, merged))
+        records = json.loads(merged or '{}')       # not cached on the way, so the next search takes its hops too
         return records, rounds, [self.describe(c, key) for c in near], sorted(self.number_of(c) for c, _ in got)
 
     async def publish(self, model):
@@ -352,6 +405,7 @@ class Peer:
                 if self.args.bootstrap and not self.dht.bootstrappable_neighbors():
                     await self.dht.bootstrap(self.args.bootstrap)
                 await self.inventory()
+                await self.learn()
                 await self.advertise()
             except Exception as e:                      # keep the peer alive; try again later
                 print('maintenance:', repr(e), flush=True)
@@ -360,7 +414,7 @@ class Peer:
     # ---------------------------------------------------------------- what the page asks
     async def me(self):
         return {'peer': self.number, 'id': self.id.hex(), 'memory_gb': self.memory_gb, 'speed': self.speed,
-                'k': KSIZE, 'alpha': ALPHA,
+                'k': KSIZE, 'alpha': ALPHA, 'bucket_size': BUCKET,
                 'models': [{'model': m, 'state': await self.state(m), 'key': self.model_key(m).hex()}
                            for m in self.models]}
 
@@ -644,6 +698,7 @@ def create_app(peer):
     app.get('/status')(peer.status)
     app.get('/api/peers')(peer.peers)
     app.get('/api/find')(peer.find)
+    app.post('/api/rejoin')(peer.rejoin)
     app.get('/api/lookup')(peer.resolve)
     app.post('/api/query')(peer.query)
     app.post('/api/ask')(peer.ask)

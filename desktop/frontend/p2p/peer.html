@@ -8,9 +8,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Peer · LLMMS+</title>
 <link rel="icon" type="image/png" href="/img/chatucy_logo.png">
-<script src="/js/ds-theme.js?v=12101322"></script>
-<link href="/css/design-system.css?v=12101322" rel="stylesheet">
-<link href="/css/p2p.css?v=12101322" rel="stylesheet">
+<script src="/js/ds-theme.js?v=12110951"></script>
+<link href="/css/design-system.css?v=12110951" rel="stylesheet">
+<link href="/css/p2p.css?v=12110951" rel="stylesheet">
 </head>
 <body>
 <header class="ds-site-header">
@@ -71,6 +71,8 @@
 
       <section class="ds-panel p2p-panel">
         <div class="p2p-title"><h2>My routing table</h2></div>
+        <div class="p2p-row"><button type="button" id="rejoin" class="ds-btn">Forget and join again</button></div>
+        <div id="joined" class="p2p-step"></div>
         <div class="p2p-note" id="table-note"></div>
         <div id="buckets"></div>
       </section>
@@ -93,7 +95,7 @@
 <script src="/vendor/dompurify/purify.min.js"></script>
 <script src="/js/safe-html.js"></script>
 <script src="/vendor/marked/marked.umd.js"></script>
-<script src="/js/p2p-lookup.js?v=12101322"></script>
+<script src="/js/p2p-lookup.js?v=12110951"></script>
 <script>
 const $ = id => document.getElementById(id);
 // Everything from the network or a model is shown as text, never as HTML.
@@ -130,7 +132,7 @@ function showRoutingTable(me) {
   [...groups.keys()].sort((a, b) => a - b).forEach((key, i) => {
     const entries = groups.get(key).sort((a, b) => a.peer - b.peer);
     const name = byBucket
-      ? `Bucket ${i + 1} · IDs starting ${entries[0].prefix || '(any)'} · ${entries.length} of ${me.k}`
+      ? `Bucket ${i + 1} · IDs starting ${entries[0].prefix || '(any)'} · ${entries.length} of ${me.bucket_size ?? me.k}`
       : `XOR distance of ${key} bits · ${entries.length}`;
     const head = el('th', name);
     head.colSpan = 4;
@@ -370,6 +372,21 @@ $('find').onclick = async () => {
       note(`${r.closest.length} closest peers:`), add(el('div', undefined, 'p2p-peers'), ...r.closest.map(c => link(c.peer))));
   } catch (e) { $('found').replaceChildren(el('div', e.message, 'p2p-error')); }
 };
+// Join again as a new peer does, and show what it learns on the way.
+$('rejoin').onclick = async () => {
+  $('rejoin').disabled = true;
+  $('joined').textContent = 'Joining…';
+  try {
+    const r = await call('api/rejoin', {});
+    const steps = rounds(r.rounds);
+    steps.open = true;
+    $('joined').replaceChildren(add(el('div'), 'Knowing only ', link(r.seed), ', I searched for my own ID:'), steps,
+      note(`Then ${r.ranges} more searches, one in each farther part of the ID space.`));
+    await refresh();
+  } catch (e) { $('joined').replaceChildren(el('div', e.message, 'p2p-error')); }
+  $('rejoin').disabled = false;
+};
+
 $('target').onkeydown = e => { if (e.key === 'Enter') $('find').click(); };
 
 refresh();
