@@ -26,10 +26,10 @@
     </script>
 
     <!-- Design System -->
-    <link href="../css/design-system.css?v=12110951" rel="stylesheet">
+    <link href="../css/design-system.css?v=12111015" rel="stylesheet">
 
     <!-- Tailwind CSS - Local compiled version -->
-    <link href="../dist/output.css?v=12110951" rel="stylesheet">
+    <link href="../dist/output.css?v=12111015" rel="stylesheet">
     
     <!-- Alpine.js from CDN for Electron compatibility -->
     <!-- Component registration happens BEFORE Alpine starts -->
@@ -43,12 +43,12 @@
     </script>
     
     <!-- Font Awesome for icons -->
-    <link href="../vendor/fontawesome/css/all.min.css?v=12110951" rel="stylesheet">
+    <link href="../vendor/fontawesome/css/all.min.css?v=12111015" rel="stylesheet">
     
     <!-- Marked.js for Markdown parsing -->
-    <script src="../vendor/dompurify/purify.min.js?v=12110951"></script>
-    <script src="../js/safe-html.js?v=12110951"></script>
-    <script src="../vendor/marked/marked.umd.js?v=12110951"></script>
+    <script src="../vendor/dompurify/purify.min.js?v=12111015"></script>
+    <script src="../js/safe-html.js?v=12111015"></script>
+    <script src="../vendor/marked/marked.umd.js?v=12111015"></script>
 
     <!-- KaTeX, highlight.js, mammoth and PDF.js are fetched when first needed: js/lazy-libs.js -->
     
@@ -445,6 +445,50 @@
         .gpt-new-chat:hover {
             background: color-mix(in srgb, var(--surface-elevated) 60%, var(--surface) 40%);
         }
+        .ds-btn.delete-chats { width: 100%; gap: 6px; padding: 8px; font-size: 0.8rem; letter-spacing: normal; text-transform: none; color: #c62828; border-color: #c62828; }
+        .ds-btn.delete-chats:hover { background: rgba(198, 40, 40, 0.08); }
+        html[data-theme="dark"] .ds-btn.delete-chats { color: #ff6b6b; border-color: #ff6b6b; }
+        .speaking-pill, .chat-notice {
+            position: fixed;
+            left: 50%;
+            transform: translateX(-50%);
+            z-index: 2000;
+            max-width: 90vw;
+            padding: 10px 18px;
+            border-radius: 999px;
+            font-size: 0.85rem;
+            box-shadow: 0 8px 24px rgba(0,0,0,0.25);
+        }
+        .speaking-pill { top: 64px; border: none; background: var(--accent); color: #fff; cursor: pointer; }
+        .speaking-pill i { animation: speaking 1s ease-in-out infinite alternate; }
+        @keyframes speaking { from { opacity: 0.35; } }
+        .chat-notice { top: 112px; background: var(--surface-elevated); border: 1px solid var(--border); color: var(--text); }
+        .branched { animation: branched 0.45s ease; }
+        @keyframes branched { from { opacity: 0; transform: translateX(32px); } }
+        .info-dialog {
+            width: min(560px, 92vw);
+            max-height: 80vh;
+            margin: auto;
+            padding: 16px;
+            overflow: auto;
+            border: 1px solid var(--border);
+            border-radius: 12px;
+            background: linear-gradient(var(--surface-elevated), var(--surface-elevated)), var(--bg);
+            color: var(--text);
+            font-size: 0.82rem;
+        }
+        .info-dialog::backdrop { background: rgba(0,0,0,0.45); }
+        .info-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+        .info-dialog h3 { margin: 0; font-size: 1rem; color: var(--text-strong); }
+        .info-dialog h4 { margin: 14px 0 4px; font-size: 0.82rem; color: var(--text-strong); }
+        .info-dialog p { margin: 6px 0; }
+        .info-dialog table { width: 100%; border-collapse: collapse; }
+        .info-dialog th, .info-dialog td { padding: 4px 6px 4px 0; text-align: left; border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }
+        .info-dialog tr.answered td { color: var(--accent); font-weight: 600; }
+        .need-bar { display: inline-block; height: 8px; background: var(--accent); }
+        .search-result { display: flex; gap: 10px; width: 100%; padding: 8px 4px; border: none; border-bottom: 1px solid var(--border); background: none; color: inherit; text-align: left; cursor: pointer; }
+        .search-result span { display: grid; min-width: 0; }
+        .search-result small { color: var(--muted); overflow-wrap: anywhere; }
         .gpt-section-title {
             font-size: 0.62rem;
             letter-spacing: 0.16em;
@@ -1570,24 +1614,13 @@
                         </button>
                     </div>
 
-                    <button @click="newChat(); sidebarOpen = false" class="ds-btn gpt-new-chat" data-tour="new-chat">
-                        <i class="fas fa-pen-to-square" style="font-size:0.75rem;"></i>
-                        <span>New chat</span>
-                    </button>
-
-                    <div style="position:relative;">
-                        <input
-                            x-model="sidebarSearchQuery"
-                            class="gpt-search-input"
-                            type="text"
-                            placeholder="Search chats"
-                            aria-label="Search chats">
-                        <button
-                            x-show="sidebarSearchQuery"
-                            @click="clearSidebarSearch()"
-                            style="position:absolute; right:6px; top:50%; transform:translateY(-50%); width:22px; height:22px; border:none; border-radius:6px; background:transparent; color:var(--muted); cursor:pointer;"
-                            title="Clear search">
-                            <i class="fas fa-xmark" style="font-size:0.75rem;"></i>
+                    <div style="display:flex; gap:6px;">
+                        <button @click="newChat(); sidebarOpen = false" class="ds-btn gpt-new-chat" data-tour="new-chat">
+                            <i class="fas fa-pen-to-square" style="font-size:0.75rem;"></i>
+                            <span>New chat</span>
+                        </button>
+                        <button type="button" @click="openSearch()" class="ds-icon-btn" style="flex-shrink:0; align-self:center;" title="Search chats and workspaces" aria-label="Search chats and workspaces">
+                            <i class="fas fa-magnifying-glass"></i>
                         </button>
                     </div>
 
@@ -1777,10 +1810,6 @@
                         <p style="font-size:0.72rem; letter-spacing:0.08em;">No chats here</p>
                     </div>
 
-                    <button type="button" x-cloak x-show="!allChatsCollapsed && sessions.length > 0" @click="openClearChatsModal()"
-                        style="display:block; margin:16px auto 8px; min-height:32px; padding:4px 10px; border:none; background:none; color:var(--muted); font-size:0.75rem; text-decoration:underline; cursor:pointer;">
-                        Clear all chats…
-                    </button>
                 </div>
 
                 <!-- Sidebar Footer -->
@@ -1799,6 +1828,9 @@
 
                     <!-- Utilities -->
                     <div style="display:grid; gap:6px;">
+                        <button type="button" x-cloak x-show="sessions.length > 0" @click="openClearChatsModal()" class="ds-btn delete-chats">
+                            <i class="fas fa-trash"></i> Delete all chats
+                        </button>
                         <button
                             @click="mcpConfigModal.show = true, mcpConfigModal.activeTab = 'llm', mcpConfigModal.loadServers(), mcpConfigModal.loadTools()"
                             class="ds-btn"
@@ -2002,9 +2034,9 @@
                         </template>
                     </div>
                 </div>
-                <div id="messages-container" style="max-width:820px; margin:0 auto; display:flex; flex-direction:column; gap:8px;">
+                <div id="messages-container" :class="branched && 'branched'" style="max-width:820px; margin:0 auto; display:flex; flex-direction:column; gap:8px;">
                     <template x-for="message in messages" :key="message.id">
-                        <div x-init="$el.classList.toggle('message-animate', chatReady)"
+                        <div :data-message="message.id" x-init="$el.classList.toggle('message-animate', chatReady)"
                              :style="'display:block;'">
 
                             <!-- User bubble -->
@@ -2079,6 +2111,12 @@
                                         </button>
                                         <button type="button" @click="forkChat(message)" title="Fork chat from here" aria-label="Fork chat from here">
                                             <i class="fas fa-code-branch"></i>
+                                        </button>
+                                        <button type="button" x-show="!isDesktopApp" @click="shareMessage(message)" title="Copy a link that asks this question" aria-label="Share">
+                                            <i class="fas fa-share-nodes"></i>
+                                        </button>
+                                        <button type="button" x-show="message.p2p" @click="openP2p(message)" title="How Peer2Peer answered this" aria-label="How Peer2Peer answered this">
+                                            <i class="fas fa-network-wired"></i>
                                         </button>
                                         <button type="button" x-show="canRegenerate(message)" @click="regenerateReply(message)" title="Regenerate reply" aria-label="Regenerate reply">
                                             <i class="fas fa-rotate-right"></i>
@@ -2620,6 +2658,85 @@
         </div>
     </div>
 
+    <!-- Shown while a reply is read aloud, wherever that reply is -->
+    <button type="button" x-cloak x-show="speakingMessageId" @click="stopReadAloud()" class="speaking-pill" aria-label="Stop reading">
+        <i class="fas fa-volume-high"></i> Reading aloud · tap to stop
+    </button>
+
+    <div x-cloak x-show="notice" x-transition.opacity.duration.500ms role="status" class="chat-notice" x-text="notice"></div>
+
+    <dialog x-ref="searchDialog" class="info-dialog" @click="$event.target === $el && $el.close()">
+        <div class="info-head">
+            <h3>Search</h3>
+            <button type="button" class="ds-icon-btn" @click="$refs.searchDialog.close()" aria-label="Close"><i class="fas fa-xmark"></i></button>
+        </div>
+        <input type="search" x-model="findText" class="gpt-search-input" placeholder="Chats, messages and workspaces" aria-label="Search chats, messages and workspaces">
+        <template x-for="result in searchResults()" :key="result.key">
+            <button type="button" class="search-result" @click="openResult(result)">
+                <i class="fas" :class="result.icon"></i>
+                <span><strong x-text="result.title"></strong><small x-text="result.text"></small></span>
+            </button>
+        </template>
+        <p x-show="findText.trim() && !searchResults().length">Nothing found.</p>
+    </dialog>
+
+    <dialog x-ref="p2pDialog" class="info-dialog" @click="$event.target === $el && $el.close()">
+        <div class="info-head">
+            <h3>Peer2Peer</h3>
+            <button type="button" class="ds-icon-btn" @click="$refs.p2pDialog.close()" aria-label="Close"><i class="fas fa-xmark"></i></button>
+        </div>
+        <template x-if="p2pShown?.p2p">
+            <div>
+                <p><strong x-text="p2pShown.p2p.model"></strong><span x-show="p2pShown.p2p.peer" x-text="` answered on peer${p2pShown.p2p.peer}`"></span></p>
+                <template x-if="p2pShown.p2p.lookup">
+                    <div>
+                        <h4>How the network found it</h4>
+                        <p x-show="!p2pShown.p2p.lookup.rounds.length">The asked peer already knew who has it.</p>
+                        <template x-for="(round, i) in p2pShown.p2p.lookup.rounds" :key="i">
+                            <p x-text="`Round ${i + 1}: asked ${round.map(n => 'peer' + n).join(', ')}`"></p>
+                        </template>
+                        <p x-text="`Peers that have the model: ${p2pShown.p2p.lookup.holders.map(n => 'peer' + n).join(', ') || 'none'}`"></p>
+                    </div>
+                </template>
+                <template x-if="p2pShown.p2p.select">
+                    <div>
+                        <h4>What your question needs</h4>
+                        <table>
+                            <tbody>
+                                <template x-for="need in p2pShown.p2p.select.needs.filter(n => n.weight >= 0.001)" :key="need.name">
+                                    <tr>
+                                        <td x-text="need.name.replaceAll('_', ' ')"></td>
+                                        <td x-text="`${(100 * need.weight).toFixed(1)}%`"></td>
+                                        <td><span class="need-bar" :style="`width:${Math.max(2, 90 * need.weight)}px`"></span></td>
+                                    </tr>
+                                </template>
+                            </tbody>
+                        </table>
+                        <template x-if="p2pShown.p2p.select.ranked.length">
+                            <div>
+                                <h4>Models ranked from ModelDB</h4>
+                                <table>
+                                    <thead><tr><th>#</th><th>Model</th><th>Score</th><th>Match</th><th>Coverage</th></tr></thead>
+                                    <tbody>
+                                        <template x-for="(entry, i) in p2pShown.p2p.select.ranked" :key="entry.model">
+                                            <tr :class="entry.model === p2pShown.p2p.model && 'answered'">
+                                                <td x-text="i + 1"></td>
+                                                <td x-text="entry.model"></td>
+                                                <td x-text="entry.score?.toFixed(3)"></td>
+                                                <td x-text="entry.match?.toFixed(3)"></td>
+                                                <td x-text="entry.coverage?.toFixed(2)"></td>
+                                            </tr>
+                                        </template>
+                                    </tbody>
+                                </table>
+                            </div>
+                        </template>
+                    </div>
+                </template>
+            </div>
+        </template>
+    </dialog>
+
     <!-- Modal for Edit/Delete/Clear Sessions -->
     <div
         x-show="modal.show"
@@ -2761,8 +2878,8 @@
     </script>
 
     <!-- MCP Browser Client for Web Mode (Remote MCP servers only) -->
-    <script src="../js/mcp-browser-client.js?v=12110951"></script>
-    <script src="../js/mcp-config-manager.js?v=12110951"></script>
+    <script src="../js/mcp-browser-client.js?v=12111015"></script>
+    <script src="../js/mcp-config-manager.js?v=12111015"></script>
     
     <!-- Agent Integration (Electron + Web unified interface) -->
     <script type="module">
@@ -3143,9 +3260,9 @@
             </div>
         </div>
     </div>
-<script src="../js/p2p-desktop.js?v=12110951"></script>
-    <script src="../js/p2p-models.js?v=12110951"></script>
-    <script src="../js/p2p-demo.js?v=12110951"></script>
-    <script src="../js/ds-theme.js?v=12110951"></script>
+<script src="../js/p2p-desktop.js?v=12111015"></script>
+    <script src="../js/p2p-models.js?v=12111015"></script>
+    <script src="../js/p2p-demo.js?v=12111015"></script>
+    <script src="../js/ds-theme.js?v=12111015"></script>
 </body>
 </html>

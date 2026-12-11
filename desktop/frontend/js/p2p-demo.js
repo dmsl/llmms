@@ -79,13 +79,15 @@
         });
         if (!response.ok) throw await failed(response);
         let answer = null, problem = '';
+        const lookups = new Map();
         await lines(response, step => {
-            if (step.step === 'select') emit({ type: 'select', capabilities: step.capabilities });
+            if (step.step === 'select') emit({ type: 'select', capabilities: step.capabilities, ranked: step.shortlist, offered: step.offered });
+            if (step.step === 'lookup') lookups.set(step.model, step);
             if (step.step === 'answer') answer = step;
             else if (step.step === 'error') problem = step.text;
         });
         if (!answer) throw new Error(problem || 'No peer could answer.');
-        return answer;
+        return { ...answer, lookup: lookups.get(answer.model) };
     }
 
     // A known model: Lookup for it, then the endpoint it returned.
@@ -99,7 +101,7 @@
             body: JSON.stringify({ model, messages, tools })
         });
         if (!response.ok) throw await failed(response);
-        return { ...await response.json(), model, served_by: lookup.endpoint.peer };
+        return { ...await response.json(), model, served_by: lookup.endpoint.peer, lookup };
     }
 
     // The model Select picked, kept for the later steps of the same reply (a lookup result
@@ -118,6 +120,10 @@
             : await chosen(model === 'auto' ? picked.get(signal) : model, plain(messages), tools, signal);
         if (route && signal) picked.set(signal, answer.model);
         emit({ type: 'served_model', model: answer.model, peer: answer.served_by });
+        const search = answer.lookup?.discover;
+        if (search) emit({ type: 'lookup', lookup: {
+            rounds: search.rounds.map(round => round.map(step => step.peer)), holders: search.holders.map(holder => holder.peer)
+        } });
         const choice = answer.choices[0];
         return { text: choice.message.content || '', message: choice.message, finishReason: choice.finish_reason || 'stop', usage: answer.usage };
     }
