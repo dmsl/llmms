@@ -89,13 +89,18 @@ pub fn free_space(folder: &Path) -> Result<u64> {
 }
 
 /// The engine's libraries, in the order they need each other.
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 pub const ENGINE: [&str; 6] = ["libggml-base.so", "libggml-cpu.so", "libggml.so", "libllama.so", "libllama-common.so", "libmtmd.so"];
+#[cfg(target_os = "macos")]
+pub const ENGINE: [&str; 8] = ["libggml-base.0.dylib", "libggml-cpu.0.dylib", "libggml-blas.0.dylib", "libggml-metal.0.dylib",
+                               "libggml.0.dylib", "libllama.0.dylib", "libllama-common.0.dylib", "libmtmd.0.dylib"];
 #[cfg(windows)]
 pub const ENGINE: [&str; 6] = ["ggml-base.dll", "ggml-cpu.dll", "ggml.dll", "llama.dll", "llama-common.dll", "mtmd.dll"];
 
 /// Select's bridge to the engine.
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 pub const EMBED: &str = "libllmms_embed.so";
+#[cfg(target_os = "macos")]
+pub const EMBED: &str = "libllmms_embed.dylib";
 #[cfg(windows)]
 pub const EMBED: &str = "llmms_embed.dll";
