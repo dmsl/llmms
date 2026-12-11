@@ -10,3 +10,12 @@ RewriteRule ^ / [R=302,L]
 # The old addresses of the legal pages.
 Redirect 301 /privacy.html /about/privacy/
 Redirect 301 /terms.html /about/terms/
+
+# /llmmsplus: the same chat, with Peer2Peer on the real node (js/p2p-node.js).
+RewriteRule ^llmmsplus$ chat.html [L]
+RewriteRule ^llmmsplus/$ /llmmsplus [R=302,L]
+# As on the chat page, so that documents are indexed on several threads.
+<If "%{THE_REQUEST} =~ m#\s/llmmsplus[\s?]#">
+    Header set Cross-Origin-Opener-Policy "same-origin"
+    Header set Cross-Origin-Embedder-Policy "require-corp"
+</If>

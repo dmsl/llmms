@@ -235,7 +235,8 @@ export async function askAgent(
   // Peer2Peer "Auto": with tools switched on in Settings, the peers pick a model that can use them.
   // The built-in web lookups alone do not narrow the choice.
   const modelSupportsTooling = await supportsToolsFromProvider(model)
-    || Boolean(model === 'auto' && getProviderSettings().peers && toolSchemas?.some(tool => tool.source !== 'web'));
+    || Boolean(model === 'auto' && (getProviderSettings().peers || getProviderSettings().node)
+      && toolSchemas?.some(tool => tool.source !== 'web'));
   const aboutDocuments = Boolean(handlers?.hasPassages) || promptText !== userMessage;
   // A question about documents is answered from the passages, not from web lookups.
   if (aboutDocuments) toolSchemas = (toolSchemas || []).filter(tool => tool.source !== 'web');

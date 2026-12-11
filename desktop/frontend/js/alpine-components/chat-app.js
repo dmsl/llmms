@@ -154,8 +154,9 @@ const LAST_MODEL_KEY = 'chatucy_last_model';
 const fileHashes = new WeakMap();
 // What the Peer2Peer button uses on the website: 'demo' is the LLMMS+ demo network (js/p2p-demo.js),
 // 'node' is the LLM-MS node of this server. The desktop app always has its own node inside it.
-const PEER2PEER_ON_WEBSITE = 'demo';
-const PEER2PEER_KEY = 'chatucy_peer2peer';        // 'off' once the user switches it off
+// /llmmsplus is the same chat on the node; it remembers its own on and off.
+const PEER2PEER_ON_WEBSITE = location.pathname === '/llmmsplus' ? 'node' : 'demo';
+const PEER2PEER_KEY = location.pathname === '/llmmsplus' ? 'chatucy_peer2peer_node' : 'chatucy_peer2peer';        // 'off' once the user switches it off
 const CURRENT_SESSION_KEY = 'chatucy_current_session';
 const STORAGE_KEYS = {
     appState: 'chat_app_state_v2',
@@ -1037,7 +1038,7 @@ function chatApp() {
 
             // On the website Peer2Peer starts on, unless the user switched it off. If the network
             // does not answer, the server's own models are used, and it is tried again next time.
-            if (PEER2PEER_ON_WEBSITE === 'demo' && !this.isDesktopApp && !window.__TAURI__
+            if (!this.isDesktopApp && !window.__TAURI__
                 && localStorage.getItem(PEER2PEER_KEY) !== 'off') {
                 await this.togglePeer2Peer();
                 if (!this.availableModels.length) {
@@ -3450,7 +3451,7 @@ function chatApp() {
             if (this.peer2peer) {
                 this.providerBeforePeer2Peer = window.LLM_PROVIDER_SETTINGS || null;
                 this.modelBeforePeer2Peer = this.selectedModel;
-                window.LLM_PROVIDER_SETTINGS = { providerType: 'openai-compatible', baseUrl: base, authToken: '', peers: this.peer2peerDemo };
+                window.LLM_PROVIDER_SETTINGS = { providerType: 'openai-compatible', baseUrl: base, authToken: '', peers: this.peer2peerDemo, node: !this.peer2peerDemo };
             } else {
                 window.LLM_PROVIDER_SETTINGS = this.providerBeforePeer2Peer;
                 this.selectedModel = this.modelBeforePeer2Peer;
@@ -4305,13 +4306,15 @@ function chatApp() {
             // The demo peers answer with thinking off.
             if (this.peer2peerDemo) return false;
             const model = this.availableModels.find(m => m.id === modelId);
+            // A node says which of its models can think.
+            if (this.peer2peer) return model?.thinking === true;
             return model?.thinking === true || model?.iconThinking === true;
         },
 
         selectedModelSupportsVision(modelId = this.selectedModel) {
             const model = this.availableModels.find(m => m.id === modelId);
-            // The demo peers report this; the name alone is not enough.
-            if (this.peer2peerDemo) return model?.vision === true;
+            // With Peer2Peer only what the network reports counts; the name alone is not enough.
+            if (this.peer2peer) return model?.vision === true;
             return model?.vision === true || model?.iconVision === true;
         },
 
@@ -4957,12 +4960,12 @@ function chatApp() {
                     }
                 }
                 
-                // The website's own lookups join the MCP tools. The desktop app has tools of its own, and its Peer2Peer is chat only.
-                if (canUseAgent && (!this.peer2peer || this.peer2peerDemo) && !this.isDesktopApp && window.mcpBrowserClient && !window.desktop?.isElectron) {
+                // The website's own lookups join the MCP tools. The desktop app has tools of its own.
+                if (canUseAgent && !this.isDesktopApp && window.mcpBrowserClient && !window.desktop?.isElectron) {
                     toolSchemas = [...toolSchemas, ...WEB_TOOLS.filter(web => !toolSchemas.some(tool => tool.name === web.name))];
                 }
 
-                const localTools = canUseAgent && !this.peer2peer ? await this.desktopTools() : null;
+                const localTools = canUseAgent ? await this.desktopTools() : null;
                 if (localTools) {
                     toolSchemas = [...localTools.schemas, ...toolSchemas.filter(tool => !localTools.has(tool.name))];
                 }

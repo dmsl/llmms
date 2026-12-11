@@ -88,7 +88,9 @@ export function normalizeProviderSettings(rawSettings = {}) {
     authToken: String(rawSettings.authToken || '').trim(),
     anthropicVersion: String(rawSettings.anthropicVersion || DEFAULT_PROVIDER_SETTINGS.anthropicVersion).trim() || DEFAULT_PROVIDER_SETTINGS.anthropicVersion,
     // Peer2Peer on the website: the demo peers answer (js/p2p-demo.js).
-    ...(rawSettings.peers ? { peers: true } : {})
+    ...(rawSettings.peers ? { peers: true } : {}),
+    // Peer2Peer through an LLM-MS node (/llmmsplus and the desktop app): its API is OpenAI's.
+    ...(rawSettings.node ? { node: true } : {})
   };
 }
 
@@ -185,7 +187,7 @@ const OTHER_DEFAULT_CONTEXT = 16000;
 // loaded with, which is usually far below the size the model supports.
 export async function resolveContextLimit(rawSettings, modelId, { override, modelContext } = {}) {
   // The peers' Ollama decides this; a setting here cannot change it.
-  if (rawSettings?.peers) return modelContext || OLLAMA_DEFAULT_CONTEXT;
+  if (rawSettings?.peers || rawSettings?.node) return modelContext || OLLAMA_DEFAULT_CONTEXT;
   if (override) return override;
   const settings = normalizeProviderSettings(rawSettings);
   if (settings.providerType === PROVIDER_TYPES.ANTHROPIC) return modelContext || ANTHROPIC_DEFAULT_CONTEXT;
@@ -796,6 +798,7 @@ async function listOpenAICompatibleModels(settings) {
     .map(entry => normalizeOpenAICompatibleDescriptor(settings, entry))
     .filter(entry => !!entry.id);
 
+  if (settings.node) return nodeModels(models, entries);
   return enrichModelsFromOllamaShow(settings, models);
 }
 
@@ -1051,7 +1054,38 @@ async function probeOllamaToolSupport(settings, modelId) {
   return probeOpenAIToolSupport({ ...settings, providerType: PROVIDER_TYPES.OPENAI }, modelId);
 }
 
+// A node says what each of its models can do; a name alone is not enough. "Auto" chooses after
+// the question is sent, so it gets the smallest context of them all.
+function nodeModels(models, entries) {
+  const smallest = Math.min(...models.map(model => model.contextWindow).filter(Boolean));
+  return models.map(model => {
+    const can = normalizeCapabilityList(entries.find(entry => entry.id === model.id)?.capabilities);
+    const auto = model.id === 'auto';
+    return {
+      ...model,
+      ...(auto && { displayName: 'Auto (LLMMS Select)', contextWindow: Number.isFinite(smallest) ? smallest : null }),
+      toolSupport: can.includes('tools'), tools: can.includes('tools'), toolSupportProvenance: 'verified',
+      vision: auto ? models.some(other => other.vision) : can.includes('vision'),
+      thinking: can.includes('thinking')
+    };
+  });
+}
+
+// What the node says about an answer: what Select found the question needs, and who answered.
+function emitNodeDetails(payload, handlers) {
+  const needs = payload?.llmms?.selection?.needs;
+  if (needs) emitEvent(handlers, { type: 'select', capabilities: needs.map(([name, weight]) => ({ name, weight })) });
+  const peer = payload?.llmms?.route?.[0]?.[0];
+  if (peer) emitEvent(handlers, { type: 'served_model', model: payload.model, peer: peer.slice(-6) });
+}
+
+// The model "auto" picked, kept for the later steps of the same reply (a tool result going back
+// to the model). One reply has one abort signal.
+const nodePicked = new WeakMap();
+
 async function requestOpenAICompatibleCompletion(settings, request, handlers) {
+  const auto = settings.node && request.model === 'auto' && request.signal;
+  if (auto && nodePicked.has(request.signal)) request = { ...request, model: nodePicked.get(request.signal) };
   const payload = buildOpenAIPayload(request, settings);
   const response = await fetch(resolveOpenAIChatUrl(settings.baseUrl), {
     method: 'POST',
@@ -1066,11 +1100,15 @@ async function requestOpenAICompatibleCompletion(settings, request, handlers) {
 
   if (!request.stream) {
     const result = await response.json();
+    emitNodeDetails(result, handlers);
+    if (auto && result.model !== 'auto') nodePicked.set(request.signal, result.model);
     return normalizeOpenAICompletion(result, settings.providerType, request.model, request.thinkingEnabled === true);
   }
 
   emitEvent(handlers, { type: 'started' });
-  return parseOpenAIStream(response, handlers, request.model, settings.providerType, request.thinkingEnabled === true);
+  const answer = await parseOpenAIStream(response, handlers, request.model, settings.providerType, request.thinkingEnabled === true);
+  if (auto && answer.model !== 'auto') nodePicked.set(request.signal, answer.model);
+  return answer;
 }
 
 async function requestOllamaCompletion(settings, request, handlers) {
@@ -1690,6 +1728,10 @@ function handleOpenAIEvent(rawEvent, aggregate, handlers, taggedThinkingParser, 
   } catch {
     return;
   }
+
+  // A failure after the stream has begun comes as an event of its own.
+  if (payload?.error) throw new Error(payload.error.message || String(payload.error));
+  emitNodeDetails(payload, handlers);
 
   // A server may answer with another model than the one asked for (peer-to-peer "auto").
   if (typeof payload?.model === 'string' && payload.model && payload.model !== aggregate.model) {
