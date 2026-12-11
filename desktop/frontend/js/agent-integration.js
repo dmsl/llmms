@@ -250,7 +250,7 @@ export async function askAgent(
   // Many tools do not fit a request: send the ones this question needs.
   const used = new Set(conversationHistory.flatMap(message => (message.tool_calls || []).map(call => call.function?.name)));
   const local = handlers?.localTools;
-  const box = sendsTools && !window.desktop?.isElectron
+  const box = sendsTools
     ? await createToolBox(toolSchemas.map(tool => ({ ...normalizeToolSchema(tool), source: tool.source })).filter(tool => tool.name), {
       limit,
       query: handlers?.retrievalQuery || handlers?.typedQuestion || userMessage,
@@ -1053,50 +1053,6 @@ async function executeTools(toolCalls, options = {}) {
   const { alreadyPlanned = false, handlers = {} } = options;
   const results = [];
   const plannedCalls = alreadyPlanned ? (Array.isArray(toolCalls) ? toolCalls : []) : buildExecutionPlan(toolCalls);
-
-  if (window.desktop?.isElectron) {
-    if (!window.desktop?.mcpCall) {
-      throw new Error('MCP tools not available');
-    }
-
-    for (const toolCall of plannedCalls) {
-      try {
-        const result = await window.desktop.mcpCall(toolCall.name, toolCall.args);
-
-        if (isBrowserSessionStartTool(toolCall.name)) {
-          dispatchBrowserSessionEvent('agent-browser-session-started', {
-            toolName: toolCall.name,
-            args: toolCall.args,
-            mode: 'desktop'
-          });
-        }
-
-        if (isBrowserSessionStopTool(toolCall.name)) {
-          dispatchBrowserSessionEvent('agent-browser-session-stopped', {
-            toolName: toolCall.name,
-            args: toolCall.args,
-            mode: 'desktop'
-          });
-        }
-
-        results.push({
-          id: toolCall.id,
-          name: toolCall.name,
-          result,
-          success: true
-        });
-      } catch (error) {
-        results.push({
-          id: toolCall.id,
-          name: toolCall.name,
-          error: String(error?.message || error),
-          success: false
-        });
-      }
-    }
-
-    return results;
-  }
 
   if (window.mcpBrowserClient) {
     for (const toolCall of plannedCalls) {

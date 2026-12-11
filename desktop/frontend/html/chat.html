@@ -26,10 +26,10 @@
     </script>
 
     <!-- Design System -->
-    <link href="../css/design-system.css?v=12111015" rel="stylesheet">
+    <link href="../css/design-system.css?v=12111059" rel="stylesheet">
 
     <!-- Tailwind CSS - Local compiled version -->
-    <link href="../dist/output.css?v=12111015" rel="stylesheet">
+    <link href="../dist/output.css?v=12111059" rel="stylesheet">
     
     <!-- Alpine.js from CDN for Electron compatibility -->
     <!-- Component registration happens BEFORE Alpine starts -->
@@ -43,12 +43,12 @@
     </script>
     
     <!-- Font Awesome for icons -->
-    <link href="../vendor/fontawesome/css/all.min.css?v=12111015" rel="stylesheet">
+    <link href="../vendor/fontawesome/css/all.min.css?v=12111059" rel="stylesheet">
     
     <!-- Marked.js for Markdown parsing -->
-    <script src="../vendor/dompurify/purify.min.js?v=12111015"></script>
-    <script src="../js/safe-html.js?v=12111015"></script>
-    <script src="../vendor/marked/marked.umd.js?v=12111015"></script>
+    <script src="../vendor/dompurify/purify.min.js?v=12111059"></script>
+    <script src="../js/safe-html.js?v=12111059"></script>
+    <script src="../vendor/marked/marked.umd.js?v=12111059"></script>
 
     <!-- KaTeX, highlight.js, mammoth and PDF.js are fetched when first needed: js/lazy-libs.js -->
     
@@ -916,10 +916,6 @@
             border: 1px solid var(--border) !important;
         }
         .bg-gray-700.hover\:bg-gray-800.text-white:hover { border-color: var(--accent) !important; color: var(--accent) !important; }
-
-        /* MCP tools panel (Electron only) */
-        #mcp-tools-panel.bg-gray-700 { background: var(--surface) !important; border-color: var(--border) !important; color: var(--text) !important; }
-        #mcp-tools-panel.bg-gray-700:hover { background: var(--surface-elevated) !important; }
 
         /* Chat history area */
         #chat-history { background: var(--bg) !important; }
@@ -1815,17 +1811,6 @@
                 <!-- Sidebar Footer -->
                 <div style="padding:10px; border-top:1px solid var(--border); display:grid; gap:8px; flex-shrink:0; position:sticky; bottom:0; background:transparent;">
 
-                    <!-- MCP Tools Panel (Electron only) -->
-                    <button id="mcp-tools-panel" style="display:none;"
-                        @click="mcpConfigModal.show = true; mcpConfigModal.activeTab = 'llm'; mcpConfigModal.loadServers(); mcpConfigModal.loadTools()"
-                        style="width:100%; padding:10px 12px; background:var(--surface); border:1px solid var(--border); border-radius:var(--radius); color:var(--text); font-size:0.7rem; text-align:left; cursor:pointer; transition:border-color 0.18s;">
-                        <div style="font-weight:600; margin-bottom:6px; display:flex; align-items:center; gap:6px;">
-                            <i class="fas fa-plug" style="color:var(--accent);"></i>
-                            <span>MCP Config</span>
-                        </div>
-                        <div id="mcp-tools-list" style="max-height:128px; overflow-y:auto;" class="scrollbar-hidden"></div>
-                    </button>
-
                     <!-- Utilities -->
                     <div style="display:grid; gap:6px;">
                         <button type="button" x-cloak x-show="sessions.length > 0" @click="openClearChatsModal()" class="ds-btn delete-chats">
@@ -1917,12 +1902,6 @@
                                 <button @click="open = false; reopenOnboarding()">
                                     <i class="fas fa-circle-question" style="width:14px;"></i>
                                     <span>Quick Tour</span>
-                                </button>
-                                <button id="open-config-btn" style="display:none;" @click="open = false">
-                                    <i class="fas fa-cog" style="width:14px;"></i> Open Config File
-                                </button>
-                                <button id="mcp-connect-btn" style="display:none;" @click="open = false">
-                                    <i class="fas fa-plug" style="width:14px;"></i> Connect MCP
                                 </button>
                             </div>
                         </div>
@@ -2878,82 +2857,13 @@
     </script>
 
     <!-- MCP Browser Client for Web Mode (Remote MCP servers only) -->
-    <script src="../js/mcp-browser-client.js?v=12111015"></script>
-    <script src="../js/mcp-config-manager.js?v=12111015"></script>
+    <script src="../js/mcp-browser-client.js?v=12111059"></script>
+    <script src="../js/mcp-config-manager.js?v=12111059"></script>
     
     <!-- Agent Integration (Electron + Web unified interface) -->
     <script type="module">
         import { askAgent } from '../js/agent-integration.js';
         window.askAgent = askAgent;
-    </script>
-    
-    <!-- MCP Connect Script -->
-    <script>
-      document.addEventListener("DOMContentLoaded", () => {
-        if (window.desktop?.isElectron) {
-          const btn = document.getElementById("mcp-connect-btn");
-          const cfgBtn = document.getElementById("open-config-btn");
-          if (btn) btn.style.display = "inline-block";
-          if (cfgBtn) cfgBtn.style.display = "inline-block";
-        }
-      });
-    </script>
-    
-    <!-- Config Button Script -->
-    <script type="module">
-      import { showOpenConfigButton, initializeAutoMCP } from "../js/config.js";
-      document.addEventListener("DOMContentLoaded", () => {
-        const cfgBtn = document.getElementById("open-config-btn");
-        const panel = document.getElementById("mcp-tools-panel");
-        
-        if (window.desktop?.isElectron) {
-          if (cfgBtn) {
-            cfgBtn.style.display = "inline-block";
-          }
-          if (panel) {
-            panel.style.display = "block";
-          }
-        }
-        
-        showOpenConfigButton();
-        initializeAutoMCP();
-      });
-    </script>
-    
-    <!-- Tool Registry Script -->
-    <script type="module">
-      import { registerTools, toggleTool, getRegistry } from "../js/tool-registry.js";
-
-      const panel = document.getElementById("mcp-tools-panel");
-      const list = document.getElementById("mcp-tools-list");
-
-      window.addEventListener("mcp-tools", (event) => {
-         const { serverUrl, tools } = event.detail;
-         registerTools(serverUrl, tools);
-         renderTools();
-      });
-
-      function renderTools() {
-         const reg = getRegistry();
-         list.innerHTML = "";
-         for (const serverUrl in reg) {
-            const server = reg[serverUrl];
-            list.innerHTML += `<div style="margin-top:8px;"><strong>${window.escapeHtml(serverUrl)}</strong></div>`;
-            for (const tool of server.tools) {
-               list.innerHTML += `
-                  <div style="margin-left:10px;">
-                     <input type="checkbox" ${tool.enabled ? "checked" : ""} data-server="${window.escapeHtml(serverUrl)}" data-tool="${window.escapeHtml(tool.name)}" style="margin-right:4px;">
-                     <span style="word-break:break-word;">${window.escapeHtml(tool.name)}</span>
-                  </div>
-               `;
-            }
-         }
-         list.querySelectorAll("input").forEach(input => {
-            input.addEventListener("change", (e) => {
-               toggleTool(e.target.dataset.server, e.target.dataset.tool);
-            });
-         });
-      }
     </script>
     
     <!-- Settings -->
@@ -3077,12 +2987,11 @@
                     <section>
                         <h4>Tools</h4>
                         <div class="st-actions st-actions--top">
-                            <button type="button" x-show="window.desktop?.isElectron" @click="mcpConfigModal.openConfigFile()" class="ds-btn plain-btn">Open config</button>
-                            <button type="button" x-show="!window.desktop?.isElectron" @click="jsonEditorModal.show = true, jsonEditorModal.loadConfig()" class="ds-btn plain-btn">Edit JSON</button>
-                            <button type="button" x-show="!window.desktop?.isElectron" @click="mcpConfigModal.newServerForm.show = !mcpConfigModal.newServerForm.show" class="ds-btn ds-btn--solid plain-btn"><i class="fas fa-plus"></i>Add server</button>
+                            <button type="button" @click="jsonEditorModal.show = true, jsonEditorModal.loadConfig()" class="ds-btn plain-btn">Edit JSON</button>
+                            <button type="button" @click="mcpConfigModal.newServerForm.show = !mcpConfigModal.newServerForm.show" class="ds-btn ds-btn--solid plain-btn"><i class="fas fa-plus"></i>Add server</button>
                         </div>
 
-                        <div class="st-box" x-show="mcpConfigModal.newServerForm.show && !window.desktop?.isElectron">
+                        <div class="st-box" x-show="mcpConfigModal.newServerForm.show">
                             <label class="st-field">Name
                                 <input type="text" x-model="mcpConfigModal.newServerForm.name" placeholder="my-server" autocomplete="off">
                             </label>
@@ -3105,11 +3014,10 @@
                                     <span class="st-dot" :class="{ on: mcpConfigModal.serverStatus(server.name).startsWith('Connected') }" aria-hidden="true"></span>
                                     <div class="st-server-name">
                                         <strong x-text="server.name"></strong>
-                                        <small x-show="!window.desktop?.isElectron" x-text="mcpConfigModal.serverStatus(server.name)"></small>
-                                        <small x-show="window.desktop?.isElectron && server.type" x-text="server.type"></small>
+                                        <small x-text="mcpConfigModal.serverStatus(server.name)"></small>
                                     </div>
-                                    <input type="checkbox" class="st-switch" x-show="!window.desktop?.isElectron" x-model="server.enabled" @change="mcpConfigModal.toggleWebServerEnabled(server)" :aria-label="'Enable ' + server.name">
-                                    <button type="button" class="ds-icon-btn" @click="window.desktop?.isElectron ? mcpConfigModal.servers.splice(idx, 1) : mcpConfigModal.removeWebServer(server.name)" aria-label="Remove"><i class="fas fa-trash"></i></button>
+                                    <input type="checkbox" class="st-switch" x-model="server.enabled" @change="mcpConfigModal.toggleWebServerEnabled(server)" :aria-label="'Enable ' + server.name">
+                                    <button type="button" class="ds-icon-btn" @click="mcpConfigModal.removeWebServer(server.name)" aria-label="Remove"><i class="fas fa-trash"></i></button>
                                 </div>
                                 <button type="button" class="st-toggle" @click="mcpConfigModal.toggleServerTools(server.name)">
                                     <span x-text="(((mcpConfigModal.toolsByServer[server.name] || {}).tools || []).length) + ' tools'"></span>
@@ -3260,9 +3168,9 @@
             </div>
         </div>
     </div>
-<script src="../js/p2p-desktop.js?v=12111015"></script>
-    <script src="../js/p2p-models.js?v=12111015"></script>
-    <script src="../js/p2p-demo.js?v=12111015"></script>
-    <script src="../js/ds-theme.js?v=12111015"></script>
+<script src="../js/p2p-desktop.js?v=12111059"></script>
+    <script src="../js/p2p-models.js?v=12111059"></script>
+    <script src="../js/p2p-demo.js?v=12111059"></script>
+    <script src="../js/ds-theme.js?v=12111059"></script>
 </body>
 </html>
