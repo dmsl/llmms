@@ -48,8 +48,9 @@ function image(file, box) {
 async function markdown(file, box) {
     const text = await file.text();
     const page = make('div', 'file-view-text');
-    if (/\.txt$/i.test(file.name)) {
-        page.textContent = text;
+    if (!/\.(md|markdown)$/i.test(file.name)) {
+        // Source code, logs and other text are shown as they are; a long one is cut.
+        page.textContent = text.length > 200000 ? `${text.slice(0, 200000)}\n…` : text;
         page.style.whiteSpace = 'pre-wrap';
     } else {
         page.innerHTML = window.safeHtml(window.marked.parse(text));
@@ -79,7 +80,7 @@ export function fileView(file) {
     if (views.has(file)) return views.get(file);
     const box = make('div', 'file-view-pages');
     views.set(file, box);
-    const draw = file.type.startsWith('image/') ? image : DRAW[extensionOf(file)];
+    const draw = file.type.startsWith('image/') ? image : DRAW[extensionOf(file)] || (file.type === 'text/plain' ? markdown : null);
     if (!draw) {
         box.append(make('p', 'file-view-note', 'There is no preview for this kind of file.'));
         return box;

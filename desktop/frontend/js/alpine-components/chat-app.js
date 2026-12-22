@@ -34,17 +34,42 @@ function getRagLimits() {
     return RAG_LIMITS;
 }
 
-// What can be attached, by file name. A .zip is opened and these are taken out of it.
+// Files with their own reader, by name. Any other file is attached when it is text.
 const ATTACHMENT_TYPES = {
     pdf: 'application/pdf', txt: 'text/plain', md: 'text/markdown', markdown: 'text/markdown',
     docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
     pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+    xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    xls: 'application/vnd.ms-excel', xlsm: 'application/vnd.ms-excel.sheet.macroEnabled.12',
+    xlsb: 'application/vnd.ms-excel.sheet.binary.macroEnabled.12',
+    ods: 'application/vnd.oasis.opendocument.spreadsheet', odp: 'application/vnd.oasis.opendocument.presentation',
+    odt: 'application/vnd.oasis.opendocument.text', epub: 'application/epub+zip', rtf: 'application/rtf',
     png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', bmp: 'image/bmp'
 };
+const OCR_MAX_PAGES = 30;   // pages read of a scanned PDF; reading is slow
 const ZIP_LIMITS = { files: 15, bytes: 15 * 1024 * 1024 };   // per zip, and per file inside it
 
 function attachmentType(name) {
     return ATTACHMENT_TYPES[name.split('.').pop().toLowerCase()];
+}
+
+// Text has no zero bytes and is UTF-8, or at least has almost no control characters.
+async function looksLikeText(blob) {
+    const bytes = new Uint8Array(await blob.slice(0, 8192).arrayBuffer());
+    if (!bytes.length || bytes.includes(0)) return false;
+    try {
+        new TextDecoder('utf-8', { fatal: true }).decode(bytes, { stream: true });
+        return true;
+    } catch {
+        const control = bytes.filter(byte => byte < 9 || (byte > 13 && byte < 32 && byte !== 27)).length;
+        return control / bytes.length < 0.01;
+    }
+}
+
+// The file to attach: as it is when it has a reader, as plain text when it is text, else null.
+async function attachableFile(file) {
+    if (attachmentType(file.name) || file.type.startsWith('image/')) return file;
+    return await looksLikeText(file) ? new File([file], file.name, { type: 'text/plain' }) : null;
 }
 
 // The files to attach: zips replaced by what is in them. Names that cannot be used go to `skipped`.
@@ -52,7 +77,8 @@ async function unpackAttachments(files, skipped) {
     const found = [];
     for (const file of files) {
         if (!/\.zip$/i.test(file.name)) {
-            if (attachmentType(file.name) || file.type.startsWith('image/')) found.push(file);
+            const attachable = await attachableFile(file);
+            if (attachable) found.push(attachable);
             else skipped.push(file.name);
             continue;
         }
@@ -63,13 +89,17 @@ async function unpackAttachments(files, skipped) {
             for (const item of Object.values(zip.files)) {
                 const name = item.name.split('/').pop();
                 if (item.dir || name.startsWith('.') || item.name.startsWith('__MACOSX/')) continue;
-                const type = attachmentType(name);
                 // The unpacked size is read first, so a huge file is never unpacked.
-                if (!type || taken >= ZIP_LIMITS.files || item._data.uncompressedSize > ZIP_LIMITS.bytes) {
+                if (taken >= ZIP_LIMITS.files || item._data.uncompressedSize > ZIP_LIMITS.bytes) {
                     skipped.push(name);
                     continue;
                 }
-                found.push(new File([await item.async('blob')], name, { type }));
+                const unpacked = await attachableFile(new File([await item.async('blob')], name, { type: attachmentType(name) || '' }));
+                if (!unpacked) {
+                    skipped.push(name);
+                    continue;
+                }
+                found.push(unpacked);
                 taken++;
             }
         } catch (error) {
@@ -1708,7 +1738,30 @@ function chatApp() {
                 throw new Error('Document extraction runtime is not loaded');
             }
 
-            return window.ChatUcyDocumentParser.extractText(file);
+            const text = await window.ChatUcyDocumentParser.extractText(file);
+            // A scanned PDF has pictures of pages and no text: read the pictures.
+            if (/\.pdf$/i.test(file.name) && text.replace(/\s/g, '').length < 40) return this.readScannedPdf(file);
+            return text;
+        },
+
+        async readScannedPdf(file) {
+            await window.ensurePdfJs();
+            const pdf = await window.pdfjsLib.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise;
+            const pages = Math.min(pdf.numPages, OCR_MAX_PAGES);
+            const texts = [];
+            for (let number = 1; number <= pages; number++) {
+                this.localRagStatusText = `Reading scanned page ${number} of ${pages}...`;
+                const page = await pdf.getPage(number);
+                const viewport = page.getViewport({ scale: 2 });
+                const canvas = document.createElement('canvas');
+                canvas.width = viewport.width;
+                canvas.height = viewport.height;
+                await page.render({ canvasContext: canvas.getContext('2d'), viewport }).promise;
+                texts.push((await extractImageTextWithOcr(canvas)).text);
+            }
+            const text = texts.join('\n\n').trim();
+            if (!text) throw new Error('No readable text in this PDF');
+            return text;
         },
 
         getCurrentWorkspaceIdForSession(sessionId = this.currentSession) {

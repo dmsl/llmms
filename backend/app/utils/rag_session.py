@@ -20,7 +20,7 @@ import ollama
 
 from app.utils.embeddings import get_ollama_embedding
 from app.utils.text_utils import semantic_chunks
-from app.utils.file_extraction import handle_text_extraction
+from app.utils.file_extraction import Failure, handle_text_extraction
 
 logger = logging.getLogger(__name__)
 
@@ -166,7 +166,7 @@ class SessionRAG:
             # Extract text from file
             text = handle_text_extraction(file)
             
-            if text.startswith("Error") or text.startswith("Unsupported"):
+            if isinstance(text, Failure):
                 return {
                     "success": False,
                     "error": text,

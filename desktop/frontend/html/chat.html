@@ -26,11 +26,11 @@
     </script>
 
     <!-- Design System -->
-    <link href="../css/design-system.css?v=12111938" rel="stylesheet">
-    <link href="../css/p2p-graph.css?v=12111938" rel="stylesheet">
+    <link href="../css/design-system.css?v=12141209" rel="stylesheet">
+    <link href="../css/p2p-graph.css?v=12141209" rel="stylesheet">
 
     <!-- Tailwind CSS - Local compiled version -->
-    <link href="../dist/output.css?v=12111938" rel="stylesheet">
+    <link href="../dist/output.css?v=12141209" rel="stylesheet">
     
     <!-- Alpine.js from CDN for Electron compatibility -->
     <!-- Component registration happens BEFORE Alpine starts -->
@@ -44,12 +44,12 @@
     </script>
     
     <!-- Font Awesome for icons -->
-    <link href="../vendor/fontawesome/css/all.min.css?v=12111938" rel="stylesheet">
+    <link href="../vendor/fontawesome/css/all.min.css?v=12141209" rel="stylesheet">
     
     <!-- Marked.js for Markdown parsing -->
-    <script src="../vendor/dompurify/purify.min.js?v=12111938"></script>
-    <script src="../js/safe-html.js?v=12111938"></script>
-    <script src="../vendor/marked/marked.umd.js?v=12111938"></script>
+    <script src="../vendor/dompurify/purify.min.js?v=12141209"></script>
+    <script src="../js/safe-html.js?v=12141209"></script>
+    <script src="../vendor/marked/marked.umd.js?v=12141209"></script>
 
     <!-- KaTeX, highlight.js, mammoth and PDF.js are fetched when first needed: js/lazy-libs.js -->
     
@@ -479,7 +479,13 @@
             font-size: 0.82rem;
         }
         .info-dialog::backdrop { background: rgba(0,0,0,0.45); }
-        .info-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+        /* Stays at the top while the rest scrolls, so the close button is always there. */
+        .info-head {
+            position: sticky; top: -16px; z-index: 1;
+            display: flex; align-items: center; justify-content: space-between;
+            margin: -16px -16px 8px; padding: 16px 16px 8px;
+            background: linear-gradient(var(--surface-elevated), var(--surface-elevated)), var(--bg);
+        }
         .info-dialog h3 { margin: 0; font-size: 1rem; color: var(--text-strong); }
         .info-dialog h4 { margin: 14px 0 4px; font-size: 0.82rem; color: var(--text-strong); }
         .info-dialog p { margin: 6px 0; }
@@ -2347,7 +2353,7 @@
                                         title="Attach file">
                                         <i class="fas fa-paperclip"></i>
                                     </button>
-                                    <input type="file" multiple x-ref="fileInput" @change="handleFileUpload($event)" class="hidden" accept=".pdf,.txt,.md,.markdown,.docx,.pptx,.zip,image/*">
+                                    <input type="file" multiple x-ref="fileInput" @change="handleFileUpload($event)" class="hidden">
 
 
                                     <!-- Live Browser View Toggle -->
@@ -2857,8 +2863,8 @@
     </script>
 
     <!-- MCP Browser Client for Web Mode (Remote MCP servers only) -->
-    <script src="../js/mcp-browser-client.js?v=12111938"></script>
-    <script src="../js/mcp-config-manager.js?v=12111938"></script>
+    <script src="../js/mcp-browser-client.js?v=12141209"></script>
+    <script src="../js/mcp-config-manager.js?v=12141209"></script>
     
     <!-- Agent Integration (Electron + Web unified interface) -->
     <script type="module">
@@ -3168,10 +3174,10 @@
             </div>
         </div>
     </div>
-<script src="../js/p2p-desktop.js?v=12111938"></script>
-    <script src="../js/p2p-models.js?v=12111938"></script>
-    <script src="../js/p2p-lookup.js?v=12111938"></script>
-    <script src="../js/p2p-demo.js?v=12111938"></script>
-    <script src="../js/ds-theme.js?v=12111938"></script>
+<script src="../js/p2p-desktop.js?v=12141209"></script>
+    <script src="../js/p2p-models.js?v=12141209"></script>
+    <script src="../js/p2p-lookup.js?v=12141209"></script>
+    <script src="../js/p2p-demo.js?v=12221600"></script>
+    <script src="../js/ds-theme.js?v=12141209"></script>
 </body>
 </html>
