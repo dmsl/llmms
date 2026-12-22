@@ -65,6 +65,21 @@
         };
     });
 
+    // Which model and peer answer, and what the picture of the search needs, kept with the reply.
+    // Sent when the answer starts, not after it. The fallback has no search: the asked peer ran
+    // it itself, which the picture shows.
+    function announce(emit, model, peer, lookup) {
+        const search = lookup?.discover || { rounds: [], records_from: [], holders: [{ peer }] };
+        emit({ type: 'served_model', model, peer });
+        emit({ type: 'lookup', lookup: {
+            model, asked: PEER, endpoint: { peer },
+            discover: {
+                rounds: search.rounds.map(round => round.map(({ peer, new: named, answered, returned }) => ({ peer, new: named, answered, returned }))),
+                records_from: search.records_from, holders: search.holders.map(holder => holder.peer)
+            }
+        } });
+    }
+
     // Auto: Select reads only the typed question and picks the model, which gets all the
     // messages and the tools. The peer sends one line per finished step.
     async function auto(question, messages, tools, emit, signal) {
@@ -78,30 +93,51 @@
             method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ prompt, history, images, tools }), signal
         });
         if (!response.ok) throw await failed(response);
-        let answer = null, problem = '';
+        let answer = null, problem = '', announced = false;
         const lookups = new Map();
         await lines(response, step => {
             if (step.step === 'select') emit({ type: 'select', capabilities: step.capabilities, ranked: step.shortlist, offered: step.offered });
             if (step.step === 'lookup') lookups.set(step.model, step);
+            if (step.step === 'delta') {
+                // Who answers is known when the text starts, so it is shown before the text.
+                if (!announced && step.model) {
+                    announce(emit, step.model, step.peer, lookups.get(step.model));
+                    announced = true;
+                }
+                emit({ type: 'delta', delta: step.text });
+            }
             if (step.step === 'answer') answer = step;
             else if (step.step === 'error') problem = step.text;
         });
         if (!answer) throw new Error(problem || 'No peer could answer.');
+        if (!announced) announce(emit, answer.model, answer.served_by, lookups.get(answer.model));
         return { ...answer, lookup: lookups.get(answer.model) };
     }
 
     // A known model: Lookup for it, then the endpoint it returned.
-    async function chosen(model, messages, tools, signal) {
+    async function chosen(model, messages, tools, emit, signal) {
         const found = await fetch(`${base}/api/lookup?model=${encodeURIComponent(model)}`, { signal });
         if (!found.ok) throw await failed(found);
         const lookup = await found.json();
         if (!lookup.endpoint) throw new Error(`No peer can run ${model}.`);
+        announce(emit, model, lookup.endpoint.peer, lookup);
         const response = await fetch(`${location.origin}/llmms/${lookup.endpoint.path}`, {
             method: 'POST', headers: { 'Content-Type': 'application/json' }, signal,
-            body: JSON.stringify({ model, messages, tools })
+            body: JSON.stringify({ model, messages, tools, stream: true })
         });
         if (!response.ok) throw await failed(response);
-        return { ...await response.json(), model, served_by: lookup.endpoint.peer, lookup };
+        // The text comes as the model writes it, then one line with the rest.
+        let text = '', done = null;
+        await lines(response, part => {
+            if (part.error) throw new Error(part.error);
+            if (part.delta) { text += part.delta; emit({ type: 'delta', delta: part.delta }); }
+            if (part.done) done = part.done;
+        });
+        if (!done) throw new Error(`peer${lookup.endpoint.peer} stopped before the answer was complete.`);
+        return {
+            choices: [{ message: { role: 'assistant', content: text, tool_calls: done.tool_calls }, finish_reason: done.finish_reason }],
+            usage: done.usage, model, served_by: lookup.endpoint.peer, lookup
+        };
     }
 
     // The model Select picked, kept for the later steps of the same reply (a lookup result
@@ -117,18 +153,8 @@
         const route = model === 'auto' && !picked.has(signal);
         const answer = route
             ? await auto(handlers?.typedQuestion, plain(messages), tools, emit, signal)
-            : await chosen(model === 'auto' ? picked.get(signal) : model, plain(messages), tools, signal);
+            : await chosen(model === 'auto' ? picked.get(signal) : model, plain(messages), tools, emit, signal);
         if (route && signal) picked.set(signal, answer.model);
-        emit({ type: 'served_model', model: answer.model, peer: answer.served_by });
-        const search = answer.lookup?.discover;
-        // What the picture of the search needs, kept with the reply.
-        if (search) emit({ type: 'lookup', lookup: {
-            model: answer.model, asked: PEER, endpoint: { peer: answer.served_by },
-            discover: {
-                rounds: search.rounds.map(round => round.map(({ peer, new: named, answered, returned }) => ({ peer, new: named, answered, returned }))),
-                records_from: search.records_from, holders: search.holders.map(holder => holder.peer)
-            }
-        } });
         const choice = answer.choices[0];
         return { text: choice.message.content || '', message: choice.message, finishReason: choice.finish_reason || 'stop', usage: answer.usage };
     }

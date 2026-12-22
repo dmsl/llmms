@@ -38,6 +38,8 @@ KSIZE, ALPHA = 2, 1           # replicas of a record; peers asked per round, so 
 BUCKET = 1                  # contacts kept per distance range: few neighbours, so a search takes several rounds
 RANGES = 7                  # parts of the ID space a joining peer searches: enough for 100 peers
 ATTEMPTS = 3                                          # holders of one model to try
+FIRST_WORD = 60                                       # seconds a ranked model may stay silent before the next one is tried
+FALLBACK = 'gemma4:12b'                               # asked directly, without Select and Lookup, when they found no answer
 IN_TOKENS, OUT_TOKENS = 256, 256                      # longest call a placement is planned for
 STATES = ('READY', 'SEEDER', 'BUSY')
 
@@ -229,6 +231,7 @@ class Chat(BaseModel):
     model: str = Field(max_length=200)
     messages: list[Message] = Field(min_length=1)
     tools: list[dict] | None = None
+    stream: bool = False                                          # lines as the model writes, not one answer at the end
 
 
 # ===================================================================== the peer
@@ -456,58 +459,95 @@ class Peer:
         return self.abilities[model]
 
     async def pipeline(self, prompt, history=(), images=None, tools=None):
-        """The whole query, one event per finished step: Select, Lookup for up to three models
-        (Phases 1 to 4), and the answer from the best model that has a working endpoint."""
+        """The whole query, one event per finished step, and the text as it is written. When Select
+        or Lookup lead to no answer, FALLBACK is asked directly."""
+        answered = shown = False
         try:
-            yield {'step': 'working', 'text': 'Select is reading the question…'}
-            chosen = await self.select(prompt)
-            yield {'step': 'select', **chosen}
-            if not chosen['shortlist']:
-                raise HTTPException(404, 'No installed model has enough evidence for this question.')
-            shortlist = chosen['shortlist']
-            needs = set()                                         # what the model must be able to do
-            if images or any(m.images for m in history):
-                needs.add('vision')
-            if tools:
-                needs.add('tools')
-            if needs:
-                shortlist = ([e for e in shortlist if needs <= set(await self.can(e['model']))]
-                             or [{'model': m} for m in sorted(self.catalogue) if needs <= set(await self.can(m))])
-                if not shortlist:
-                    raise HTTPException(404, f'No installed model has: {", ".join(sorted(needs))}.')
-            endpoints, answered = 0, False
-            for rank, entry in enumerate(shortlist, 1):
-                if endpoints >= 3:
-                    break
-                yield {'step': 'working', 'text': f'Looking up {entry["model"]}…'}
-                found = await self.resolve(entry['model'])
-                yield {'step': 'lookup', 'rank': rank, **found}
-                if not found['endpoint']:
-                    continue
-                endpoints += 1
-                if answered:
-                    continue
-                # Try the next holder of this model before going on to the next model.
-                for target in found['candidates']:
-                    yield {'step': 'working', 'text': f'Running on peer{target}…', 'peer': target}
-                    try:
-                        reply = await self.ask(Ask(prompt=prompt, history=history, images=images, tools=tools, model=entry['model'], peer=target))
-                    except HTTPException as e:
-                        yield {'step': 'failed', 'model': entry['model'], 'peer': target, 'text': str(e.detail)}
-                        if 'Ollama failed' in str(e.detail):
-                            break                   # all peers share one Ollama
-                    else:
-                        answered = True
-                        yield {'step': 'answer', **reply}
-                        break
+            try:
+                async for event in self.ranked(prompt, history, images, tools):
+                    shown = shown or event['step'] == 'delta'
+                    answered = answered or event['step'] == 'answer'
+                    yield event
+            except HTTPException as e:
+                if shown:                           # the text is on the page: no other model writes below it
+                    raise
+                yield {'step': 'failed', 'model': 'Select and Lookup', 'text': str(e.detail)}
             if not answered:
-                raise HTTPException(503, 'No model could answer.')
+                yield {'step': 'working', 'text': f'Asking {FALLBACK}…'}
+                async for event in self.fallback(prompt, history, images, tools):
+                    yield event
         except HTTPException as e:
             yield {'step': 'error', 'text': str(e.detail)}
         except Exception as e:                      # shown on the page instead of a cut stream
             print('query:', repr(e), flush=True)
             yield {'step': 'error', 'text': f'{type(e).__name__}: {e}'[:300]}
         yield {'step': 'done'}
+
+    async def ranked(self, prompt, history, images, tools):
+        """Select, Lookup for up to three models (Phases 1 to 4), and the answer from the best
+        model that has a working endpoint. Ends without an answer when none had."""
+        yield {'step': 'working', 'text': 'Select is reading the question…'}
+        chosen = await self.select(prompt)
+        yield {'step': 'select', **chosen}
+        shortlist = chosen['shortlist']
+        needs = set()                                         # what the model must be able to do
+        if images or any(m.images for m in history):
+            needs.add('vision')
+        if tools:
+            needs.add('tools')
+        if needs:
+            shortlist = ([e for e in shortlist if needs <= set(await self.can(e['model']))]
+                         or [{'model': m} for m in sorted(self.catalogue) if needs <= set(await self.can(m))])
+        endpoints, answered = 0, False
+        for rank, entry in enumerate(shortlist, 1):
+            if endpoints >= 3:
+                break
+            yield {'step': 'working', 'text': f'Looking up {entry["model"]}…'}
+            found = await self.resolve(entry['model'])
+            yield {'step': 'lookup', 'rank': rank, **found}
+            if not found['endpoint']:
+                continue
+            endpoints += 1
+            if answered:
+                continue
+            # Try the next holder of this model before going on to the next model.
+            for target in found['candidates']:
+                yield {'step': 'working', 'text': f'Running on peer{target}…', 'peer': target}
+                started = False
+                try:
+                    async for kind, value in self.ask_stream(Ask(prompt=prompt, history=history, images=images, tools=tools, model=entry['model'], peer=target), FIRST_WORD):
+                        started = started or kind == 'delta'
+                        yield {'step': kind, **({'text': value, 'model': entry['model'], 'peer': target} if kind == 'delta' else value)}
+                        answered = answered or kind == 'answer'
+                except HTTPException as e:
+                    yield {'step': 'failed', 'model': entry['model'], 'peer': target, 'text': str(e.detail)}
+                    if started:
+                        raise
+                    if 'Ollama failed' in str(e.detail):
+                        break                   # all peers share one Ollama
+                if answered:
+                    break
+
+    async def fallback(self, prompt, history, images, tools):
+        """FALLBACK asked of Ollama directly, with no Select and no Lookup: all peers share one Ollama."""
+        start, text = time.monotonic(), ''
+        needs = set()
+        if images or any(m.images for m in history):
+            needs.add('vision')
+        if tools:
+            needs.add('tools')
+        try:
+            if FALLBACK not in self.catalogue or not needs <= set(await self.can(FALLBACK)):
+                raise HTTPException(503, 'No model could answer.')
+            messages = [m.model_dump(exclude_none=True) for m in [*history, Message(role='user', content=prompt, images=images)]]
+            async for kind, value in self.write(FALLBACK, messages, tools):
+                if kind == 'delta':
+                    text += value
+                    yield {'step': 'delta', 'text': value, 'model': FALLBACK, 'peer': self.number}
+                else:
+                    yield {'step': 'answer', **self.reply(FALLBACK, text, value, self.number, start)}
+        except httpx.HTTPError as e:
+            raise HTTPException(503, f'{FALLBACK} did not answer: {e!r}') from e
 
     async def query(self, question: Question):
         async def lines():
@@ -631,11 +671,97 @@ class Peer:
             raise HTTPException(r.status_code, f'peer{ask.peer}: {r.text[:300]}')
         return {**r.json(), 'served_by': ask.peer, 'seconds': round(time.monotonic() - start, 1)}
 
+    def reply(self, model, text, done, peer, start):
+        """The answer in the form of a chat completion."""
+        return {'object': 'chat.completion', 'model': model, 'served_by': peer, 'seconds': round(time.monotonic() - start, 1),
+                'choices': [{'index': 0, 'finish_reason': done['finish_reason'],
+                             'message': {'role': 'assistant', 'content': text, 'tool_calls': done['tool_calls']}}],
+                'usage': done['usage']}
+
+    async def ask_stream(self, ask: Ask, wait):
+        """ask(), but ('delta', text) as the peer's model writes, then ('answer', the reply).
+        A model that says nothing for `wait` seconds has failed."""
+        url = f'http://127.0.0.1:{HTTP_BASE + ask.peer}/v1/chat/completions'
+        start, text = time.monotonic(), ''
+        messages = [m.model_dump(exclude_none=True) for m in [*ask.history, Message(role='user', content=ask.prompt, images=ask.images)]]
+        try:
+            async with self.http.stream('POST', url, timeout=httpx.Timeout(10, read=wait), json={
+                    'model': ask.model, 'tools': ask.tools, 'messages': messages, 'stream': True}) as r:
+                if r.status_code != 200:
+                    raise HTTPException(r.status_code, f'peer{ask.peer}: {(await r.aread()).decode()[:300]}')
+                async for line in r.aiter_lines():
+                    if not line:
+                        continue
+                    part = json.loads(line)
+                    if 'error' in part:
+                        raise HTTPException(502, f'peer{ask.peer}: {part["error"]}')
+                    if 'delta' in part:
+                        text += part['delta']
+                        yield 'delta', part['delta']
+                    if 'done' in part:
+                        yield 'answer', self.reply(ask.model, text, part['done'], ask.peer, start)
+                        return
+        except httpx.ReadTimeout as e:
+            raise HTTPException(504, f'Ollama failed: {ask.model} said nothing for {wait} s') from e
+        except httpx.HTTPError as e:
+            raise HTTPException(502, f'peer{ask.peer} did not answer') from e
+        raise HTTPException(502, f'peer{ask.peer} stopped before the answer was complete')
+
+    async def write(self, model, messages, tools=None, wait=280):
+        """Ollama's answer as it is written: ('delta', text) pieces, then ('done', the rest).
+        Closing this stops the model. `wait` is how long Ollama may stay silent."""
+        body = {'model': model, 'messages': messages, 'stream': True, 'think': False}
+        if tools:
+            body['tools'] = tools
+        calls = []
+        for _ in range(2):
+            async with self.http.stream('POST', self.args.ollama + '/api/chat', json=body,
+                                        timeout=httpx.Timeout(10, read=wait)) as r:
+                if r.status_code == 400 and 'think' in body:
+                    del body['think']                                   # a model without that switch
+                    continue
+                if r.status_code != 200:
+                    raise httpx.HTTPStatusError((await r.aread()).decode()[:300], request=r.request, response=r)
+                async for line in r.aiter_lines():
+                    if not line:
+                        continue
+                    part = json.loads(line)
+                    message = part.get('message', {})
+                    calls += message.get('tool_calls') or []
+                    if message.get('content'):
+                        yield 'delta', message['content']
+                    if part.get('done'):
+                        yield 'done', {'finish_reason': part.get('done_reason', 'stop'), 'tool_calls': calls or None,
+                                       'usage': {'prompt_tokens': part.get('prompt_eval_count', 0),
+                                                 'completion_tokens': part.get('eval_count', 0)}}
+                        return
+
+    async def stream(self, chat: Chat):
+        """chat() as lines: {'delta': text} while the model writes, then {'done': ...}. A failure is a line too."""
+        try:
+            await asyncio.wait_for(self.lock.acquire(), 180)
+        except asyncio.TimeoutError:
+            yield json.dumps({'error': 'BUSY'}) + '\n'
+            return
+        try:
+            self.later(self.publish(chat.model))                       # now BUSY
+            try:
+                async for kind, value in self.write(chat.model, [m.model_dump(exclude_none=True) for m in chat.messages], chat.tools):
+                    yield json.dumps({kind: value}) + '\n'
+            except httpx.HTTPError as e:
+                yield json.dumps({'error': f'Ollama failed: {e!r}'}) + '\n'
+            self.running = (0.0, set())
+        finally:
+            self.lock.release()
+            self.later(self.publish(chat.model))                       # READY again
+
     async def chat(self, chat: Chat):
         """The endpoint of Phase 4: a chat-completion interface in front of Ollama.
         One request at a time per peer; others wait instead of being refused."""
         if chat.model not in self.models:
             raise HTTPException(404, 'This peer does not hold the model')
+        if chat.stream:
+            return StreamingResponse(self.stream(chat), media_type='application/x-ndjson', headers={'Cache-Control': 'no-cache'})
         try:
             await asyncio.wait_for(self.lock.acquire(), 180)
         except asyncio.TimeoutError:

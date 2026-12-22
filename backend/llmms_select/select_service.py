@@ -50,6 +50,12 @@ MODELDB_NAMES = {
     'stablelm2:1.6b': 'stabilityai/stablelm-2-1_6b-chat',
     'gemma3:1b': 'ext/gemma-3-1b-it',
     'gemma3:4b': 'ext/gemma-3-4b-it',
+    'hf.co/mradermacher/GML-Mistral-merged-v1-GGUF:Q4_K_M': 'zyh3826/GML-Mistral-merged-v1',
+    'hf.co/mradermacher/L-MChat-7b-GGUF:Q4_K_M': 'Artples/L-MChat-7b',
+    'hf.co/QuantFactory/MAmmoTH2-7B-Plus-GGUF:Q4_K_M': 'TIGER-Lab/MAmmoTH2-7B-Plus',
+    'hf.co/mradermacher/Monarch-7B-i1-GGUF:Q4_K_M': 'mlabonne/Monarch-7B',
+    'hf.co/MaziyarPanahi/Yi-1.5-6B-Chat-GGUF:Q4_K_M': '01-ai/Yi-1.5-6B-Chat',
+    'hf.co/bartowski/OpenBioLLM-Llama3-8B-GGUF:Q4_K_M': 'aaditya/Llama3-OpenBioLLM-8B',
 }
 
 
