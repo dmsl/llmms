@@ -51,3 +51,7 @@ node/rust/node/target/
 dist/
 state/
 target/
+
+# The engine the build scripts download, and a file the node service reads
+engine/
+engine-names.json
